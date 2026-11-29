@@ -12,12 +12,29 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
   </head>
   <body>
-    <!-- 明亮节能科技感背景：渐变色块 + 几何图形装饰（低透明度不干扰阅读） -->
+    <!-- 明亮节能科技感背景：绿蓝渐变 + 流线飘带 + 几何图形装饰（低透明度不干扰阅读） -->
     <div class="ambient-canvas" aria-hidden="true">
       <div class="ambient-orb orb-mint"></div>
       <div class="ambient-orb orb-sky"></div>
       <div class="ambient-orb orb-lime"></div>
       <div class="ambient-dots"></div>
+      <svg class="ambient-ribbons" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice" focusable="false">
+        <defs>
+          <linearGradient id="amb-band" x1="0" y1="1" x2="1" y2="0">
+            <stop offset="0%" stop-color="#6ee7b7" stop-opacity="0.34" />
+            <stop offset="52%" stop-color="#67e8f9" stop-opacity="0.28" />
+            <stop offset="100%" stop-color="#93c5fd" stop-opacity="0.32" />
+          </linearGradient>
+          <linearGradient id="amb-line" x1="0" y1="1" x2="1" y2="0">
+            <stop offset="0%" stop-color="#10b981" stop-opacity="0.38" />
+            <stop offset="55%" stop-color="#0ea5e9" stop-opacity="0.3" />
+            <stop offset="100%" stop-color="#3b82f6" stop-opacity="0.34" />
+          </linearGradient>
+        </defs>
+        <path class="ribbon-band" d="M -80 760 C 260 640, 420 430, 740 370 C 1030 315, 1210 185, 1520 75 L 1520 205 C 1220 305, 1020 420, 720 475 C 420 530, 240 725, -80 855 Z" fill="url(#amb-band)" />
+        <path class="ribbon-line-a" d="M -80 715 C 240 595, 440 390, 760 330 C 1060 275, 1240 155, 1520 50" fill="none" stroke="url(#amb-line)" stroke-width="1.5" />
+        <path class="ribbon-line-b" d="M -80 815 C 260 705, 470 505, 790 445 C 1090 390, 1270 275, 1520 175" fill="none" stroke="url(#amb-line)" stroke-width="1.15" stroke-dasharray="7 9" />
+      </svg>
       <svg class="geo-backdrop" viewBox="0 0 1440 900" fill="none" preserveAspectRatio="xMidYMin slice">
         <circle cx="1240" cy="180" r="340" stroke="url(#geoGrad1)" stroke-width="1.2" stroke-dasharray="6 8" />
         <circle cx="1240" cy="180" r="240" stroke="url(#geoGrad2)" stroke-width="1" />
@@ -35,6 +52,36 @@
           </linearGradient>
         </defs>
       </svg>
+    </div>
+
+    <!-- 首次访问启动页：点击“开启节能”平滑进入控制台 -->
+    <div class="gate" id="gate" role="dialog" aria-modal="true" aria-labelledby="gate-title">
+      <svg class="gate-ribbon" viewBox="0 0 1440 760" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
+        <defs>
+          <linearGradient id="gate-band" x1="0" y1="1" x2="1" y2="0">
+            <stop offset="0%" stop-color="#6ee7b7" stop-opacity="0.38" />
+            <stop offset="52%" stop-color="#67e8f9" stop-opacity="0.3" />
+            <stop offset="100%" stop-color="#93c5fd" stop-opacity="0.36" />
+          </linearGradient>
+          <linearGradient id="gate-line" x1="0" y1="1" x2="1" y2="0">
+            <stop offset="0%" stop-color="#059669" stop-opacity="0.4" />
+            <stop offset="100%" stop-color="#0284c7" stop-opacity="0.35" />
+          </linearGradient>
+        </defs>
+        <path d="M -80 650 C 260 555, 450 375, 760 325 C 1030 280, 1220 175, 1520 85 L 1520 185 C 1230 265, 1020 365, 740 410 C 440 460, 250 635, -80 725 Z" fill="url(#gate-band)" />
+        <path d="M -80 605 C 240 505, 460 335, 770 285 C 1050 240, 1230 145, 1520 60" fill="none" stroke="url(#gate-line)" stroke-width="1.5" />
+      </svg>
+      <div class="gate-inner">
+        <div class="gate-mark" aria-hidden="true">Q</div>
+        <p class="gate-eyebrow">ECOVISION · 绿智微视</p>
+        <h1 id="gate-title">让这间教室<br />开始<em>省电</em></h1>
+        <p class="gate-sub">接入边缘视觉、多传感采集与 4G 远控，实时守护光-温-气协同节能。</p>
+        <button class="gate-btn" id="gate-btn" type="button">
+          开启节能
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h9M8.5 4.5 12 8l-3.5 3.5" /></svg>
+        </button>
+        <p class="gate-note">点击后进入实时控制台，后台已同步最新设备状态</p>
+      </div>
     </div>
 
     <div class="page-shell">

@@ -221,6 +221,8 @@ test('allow_public_control enables passwordless same-origin /api/state, /api/con
     assert.equal(tel.proxied, '/api/telemetry');
     const agent = await (await fetch(`${base}/api/agent/status`)).json();
     assert.equal(agent.proxied, '/api/agent/status');
+    const agentPost = await (await fetch(`${base}/api/agent`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"question":"test"}' })).json();
+    assert.equal(agentPost.proxied, '/api/agent');
 
     const foreign = await fetch(`${base}/api/state`, { headers: { Origin: 'https://evil.example.invalid' } });
     assert.equal(foreign.status, 401);

@@ -34,7 +34,7 @@ function authorized(req, config) {
 function tryProxyPublicApi(req, res, targetBase) {
   if (!targetBase) return false;
   const reqPath = (req.url || '/').split('?', 1)[0];
-  if (reqPath !== '/api/telemetry' && !reqPath.startsWith('/api/agent/')) return false;
+  if (reqPath !== '/api/telemetry' && reqPath !== '/api/agent' && !reqPath.startsWith('/api/agent/')) return false;
   const target = new URL(req.url || '/', targetBase);
   const headers = { ...req.headers, host: target.host };
   delete headers['content-length'];
