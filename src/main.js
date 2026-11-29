@@ -673,7 +673,7 @@ const ctrlEls = {
   acOffBtn: document.getElementById('ctrl-ac-off-btn'),
   lastCmd: document.getElementById('ctrl-last-cmd'),
 }
-const ctrlState = { device: null, busy: false, acMode: 'COOL', apiBase: (import.meta.env.VITE_CONTROL_API_URL || '').trim().replace(/\/$/, '') }
+const ctrlState = { device: null, busy: false, acMode: 'COOL', acModeDirty: false, apiBase: (import.meta.env.VITE_CONTROL_API_URL || '').trim().replace(/\/$/, '') }
 
 function renderControlPanel(view) {
   const devices = Array.isArray(view?.devices) ? view.devices : []
@@ -704,7 +704,7 @@ function renderControlPanel(view) {
   ctrlEls.acOnBtn.disabled = ctrlEls.acOffBtn.disabled = ctrlState.busy || !online || !acReady
   if (ctrlEls.acCoolBtn) ctrlEls.acCoolBtn.disabled = ctrlState.busy || !online || !acModeReady
   if (ctrlEls.acHeatBtn) ctrlEls.acHeatBtn.disabled = ctrlState.busy || !online || !acModeReady
-  if (t.ac_mode === 'COOL' || t.ac_mode === 'HEAT') ctrlState.acMode = t.ac_mode
+  if (!ctrlState.acModeDirty && (t.ac_mode === 'COOL' || t.ac_mode === 'HEAT')) ctrlState.acMode = t.ac_mode
   if (ctrlEls.acState) {
     if (t.ac_mode && t.ac_temp_c != null) {
       const modeZh = t.ac_mode === 'HEAT' ? '制热' : '制冷'
@@ -799,20 +799,31 @@ if (ctrlEls.applyBtn) {
     const led = Number(ctrlEls.led.value) ? 1 : 0
     sendControlIntent({ mode: 'REMOTE', fan_out: level > 0 ? 1 : 0, fan_level: level, led_out: led })
   })
-  ctrlEls.autoBtn.addEventListener('click', () => sendControlIntent({ mode: 'AUTO' }))
+  ctrlEls.autoBtn.addEventListener('click', () => {
+    ctrlState.acModeDirty = false
+    sendControlIntent({ mode: 'AUTO' })
+  })
   ctrlEls.acOnBtn.addEventListener('click', () => {
     const temp = Math.min(30, Math.max(16, Number(ctrlEls.acTemp.value) || 26))
     const intent = ctrlState.device?.ac_mode_available ? { ac_temp_c: temp, ac_mode: ctrlState.acMode } : { ac_temp_c: temp }
+    ctrlState.acModeDirty = false
     sendControlIntent(intent)
   })
-  ctrlEls.acOffBtn.addEventListener('click', () => sendControlIntent({ ac_temp_c: 0 }))
+  ctrlEls.acOffBtn.addEventListener('click', () => {
+    ctrlState.acModeDirty = false
+    sendControlIntent({ ac_temp_c: 0 })
+  })
   ctrlEls.acCoolBtn?.addEventListener('click', () => {
     ctrlState.acMode = 'COOL'
-    sendControlIntent({ ac_mode: 'COOL' })
+    ctrlState.acModeDirty = true
+    ctrlEls.acCoolBtn?.classList.add('active')
+    ctrlEls.acHeatBtn?.classList.remove('active')
   })
   ctrlEls.acHeatBtn?.addEventListener('click', () => {
     ctrlState.acMode = 'HEAT'
-    sendControlIntent({ ac_mode: 'HEAT' })
+    ctrlState.acModeDirty = true
+    ctrlEls.acHeatBtn?.classList.add('active')
+    ctrlEls.acCoolBtn?.classList.remove('active')
   })
   refreshControlState()
   setInterval(refreshControlState, 3_000)
