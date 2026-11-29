@@ -75,19 +75,53 @@ select:focus-visible {
   border: 0;
 }
 
-/* 明亮渐变色块与几何装饰背景 */
+/* 明亮绿蓝渐变、流线飘带与几何装饰背景 */
 .ambient-canvas {
   position: fixed;
   inset: 0;
   z-index: 0;
   pointer-events: none;
   overflow: hidden;
+  background: linear-gradient(138deg, #edf9f2 0%, #f4fafd 48%, #ebf3fe 100%);
+}
+
+.ambient-ribbons {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0.9;
+  animation: ribbonDrift 18s ease-in-out infinite alternate;
+}
+
+.ribbon-line-a {
+  animation: ribbonLineFloat 14s ease-in-out infinite alternate;
+}
+
+.ribbon-line-b {
+  animation: ribbonLineFloat 20s ease-in-out infinite alternate-reverse;
+}
+
+@keyframes ribbonDrift {
+  0% { transform: translate3d(0, 0, 0) scale(1); }
+  100% { transform: translate3d(18px, -12px, 0) scale(1.02); }
+}
+
+@keyframes ribbonLineFloat {
+  0% { transform: translateY(0); }
+  100% { transform: translateY(-8px); }
+}
+
+@keyframes orbFloat {
+  0% { transform: translate3d(0, 0, 0); }
+  100% { transform: translate3d(-16px, 14px, 0); }
 }
 
 .ambient-orb {
   position: absolute;
   border-radius: 50%;
   filter: blur(90px);
+  animation: orbFloat 16s ease-in-out infinite alternate;
 }
 
 .orb-mint {
@@ -1890,5 +1924,146 @@ select:focus-visible {
   }
   @keyframes signal {
     50% { opacity: 0.3; }
+  }
+}
+
+/* ---------- 启动页（开启节能入口） ---------- */
+.gate {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background:
+    radial-gradient(640px 380px at 80% 8%, rgba(16, 185, 129, 0.2), transparent 68%),
+    radial-gradient(580px 360px at 10% 88%, rgba(14, 165, 233, 0.18), transparent 72%),
+    linear-gradient(138deg, #e5f7ee 0%, #eef8fc 50%, #e4effe 100%);
+  transition: transform 680ms cubic-bezier(0.76, 0, 0.24, 1), opacity 420ms ease;
+}
+
+.gate[hidden] {
+  display: none;
+}
+
+.gate.is-leaving {
+  transform: translateY(-100%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.gate-ribbon {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  animation: ribbonDrift 16s ease-in-out infinite alternate;
+}
+
+.gate-inner {
+  position: relative;
+  z-index: 2;
+  text-align: center;
+  max-width: 560px;
+  padding: 0 24px;
+  transition: opacity 240ms ease, transform 240ms ease;
+}
+
+.gate.is-leaving .gate-inner {
+  opacity: 0;
+  transform: translateY(-14px);
+}
+
+.gate-mark {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  margin: 0 auto 20px;
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  font-size: 20px;
+  color: #fff;
+  background: linear-gradient(135deg, #059669, #0284c7);
+  box-shadow: 0 14px 28px -12px rgba(5, 150, 105, 0.7);
+}
+
+.gate-eyebrow {
+  margin: 0;
+  font-size: 12px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--eco-primary);
+  font-weight: 600;
+}
+
+.gate h1 {
+  margin: 12px 0 0;
+  font-size: clamp(2rem, 4.4vw, 2.9rem);
+  font-weight: 600;
+  line-height: 1.18;
+  letter-spacing: -0.025em;
+  color: var(--ink);
+}
+
+.gate h1 em {
+  font-style: normal;
+  color: var(--eco-primary);
+}
+
+.gate-sub {
+  margin: 14px 0 0;
+  font-size: 15px;
+  color: var(--ink-2);
+  line-height: 1.65;
+}
+
+.gate-btn {
+  margin-top: 28px;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 28px;
+  border: 0;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #059669, #0284c7);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 600;
+  box-shadow: 0 16px 32px -14px rgba(5, 150, 105, 0.75);
+  transition: transform 0.2s ease, box-shadow 0.2s ease, filter 0.2s ease;
+}
+
+.gate-btn:hover {
+  transform: translateY(-2px);
+  filter: brightness(1.04);
+  box-shadow: 0 20px 36px -14px rgba(2, 132, 199, 0.65);
+}
+
+.gate-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+.gate-note {
+  margin: 14px 0 0;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ambient-ribbons,
+  .ribbon-line-a,
+  .ribbon-line-b,
+  .ambient-orb,
+  .gate-ribbon {
+    animation: none;
+  }
+  .gate {
+    transition: opacity 160ms linear;
+  }
+  .gate.is-leaving {
+    transform: none;
   }
 }

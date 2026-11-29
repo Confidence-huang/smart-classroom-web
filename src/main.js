@@ -918,22 +918,33 @@ function renderTrendChart() {
 
   emptyEl.hidden = true
   const vals = points.map(p => p.v)
-  const minVal = Math.min(...vals)
-  const maxVal = Math.max(...vals)
+  const rawMin = Math.min(...vals)
+  const rawMax = Math.max(...vals)
+  let minVal = rawMin
+  let maxVal = rawMax
+  if (trendState.metric === 'people') {
+    minVal = 0
+    maxVal = Math.max(5, Math.ceil(rawMax * 1.25))
+  } else if (rawMax - rawMin < (trendState.metric === 'light' ? 20 : 1)) {
+    const pad = trendState.metric === 'light' ? Math.max(15, rawMax * 0.15) : 0.8
+    const center = (rawMin + rawMax) / 2
+    minVal = trendState.metric === 'temp' ? center - pad : Math.max(0, center - pad)
+    maxVal = center + pad
+  }
   const span = maxVal - minVal || 1
-  const padX = 12
-  const padY = 18
+  const padX = 48
+  const padY = 20
   const W = 640
   const H = 180
 
   const coords = points.map((p, idx) => {
-    const x = padX + (idx / (points.length - 1)) * (W - padX * 2)
+    const x = padX + (idx / (points.length - 1)) * (W - padX - 16)
     const y = H - padY - ((p.v - minVal) / span) * (H - padY * 2)
     return [Number(x.toFixed(1)), Number(y.toFixed(1))]
   })
 
   const lineD = coords.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x},${y}`).join(' ')
-  const areaD = `${lineD} L${coords[coords.length - 1][0]},${H} L${coords[0][0]},${H} Z`
+  const areaD = `${lineD} L${coords[coords.length - 1][0]},${H - padY} L${coords[0][0]},${H - padY} Z`
 
   const ns = 'http://www.w3.org/2000/svg'
   const defs = document.createElementNS(ns, 'defs')
@@ -954,6 +965,29 @@ function renderTrendChart() {
   grad.append(s1, s2)
   defs.append(grad)
 
+  const gridGroup = document.createElementNS(ns, 'g')
+  const fmtTick = v => (trendState.metric === 'people' ? String(Math.round(v)) : trendState.metric === 'light' ? String(Math.round(v)) : v.toFixed(1))
+  for (const frac of [0, 0.5, 1]) {
+    const gy = Number((H - padY - frac * (H - padY * 2)).toFixed(1))
+    const gl = document.createElementNS(ns, 'line')
+    gl.setAttribute('x1', String(padX))
+    gl.setAttribute('x2', String(W - 16))
+    gl.setAttribute('y1', String(gy))
+    gl.setAttribute('y2', String(gy))
+    gl.setAttribute('stroke', 'rgba(15, 23, 42, 0.08)')
+    gl.setAttribute('stroke-width', '1')
+    gl.setAttribute('stroke-dasharray', frac === 0 ? '' : '3 4')
+    const gt = document.createElementNS(ns, 'text')
+    gt.setAttribute('x', String(padX - 6))
+    gt.setAttribute('y', String(gy + 4))
+    gt.setAttribute('text-anchor', 'end')
+    gt.setAttribute('fill', '#64748b')
+    gt.setAttribute('font-size', '11')
+    gt.setAttribute('font-family', 'JetBrains Mono, Consolas, monospace')
+    gt.textContent = fmtTick(minVal + frac * span)
+    gridGroup.append(gl, gt)
+  }
+
   const area = document.createElementNS(ns, 'path')
   area.setAttribute('d', areaD)
   area.setAttribute('fill', 'url(#trendGrad)')
@@ -967,6 +1001,7 @@ function renderTrendChart() {
   line.setAttribute('stroke-linejoin', 'round')
 
   const last = coords[coords.length - 1]
+  const lastVal = vals[vals.length - 1]
   const dot = document.createElementNS(ns, 'circle')
   dot.setAttribute('cx', String(last[0]))
   dot.setAttribute('cy', String(last[1]))
@@ -975,7 +1010,17 @@ function renderTrendChart() {
   dot.setAttribute('stroke', '#ffffff')
   dot.setAttribute('stroke-width', '2')
 
-  svg.replaceChildren(defs, area, line, dot)
+  const valTag = document.createElementNS(ns, 'text')
+  valTag.setAttribute('x', String(Math.min(W - 18, last[0] - 8)))
+  valTag.setAttribute('y', String(Math.max(14, last[1] - 10)))
+  valTag.setAttribute('text-anchor', 'end')
+  valTag.setAttribute('fill', '#047857')
+  valTag.setAttribute('font-size', '11')
+  valTag.setAttribute('font-weight', '600')
+  valTag.setAttribute('font-family', 'JetBrains Mono, Consolas, monospace')
+  valTag.textContent = `${fmtTick(lastVal)}${meta.unit}`
+
+  svg.replaceChildren(defs, gridGroup, area, line, dot, valTag)
 
   // 叠加固件同频节能门限参考线（仅当门限落在当前可见刻度区间内时绘制）
   const thresholds = TREND_THRESHOLDS[trendState.metric] || []
@@ -984,7 +1029,7 @@ function renderTrendChart() {
     const y = Number((H - padY - ((th.value - minVal) / span) * (H - padY * 2)).toFixed(1))
     const refLine = document.createElementNS(ns, 'line')
     refLine.setAttribute('x1', String(padX))
-    refLine.setAttribute('x2', String(W - padX))
+    refLine.setAttribute('x2', String(W - 16))
     refLine.setAttribute('y1', String(y))
     refLine.setAttribute('y2', String(y))
     refLine.setAttribute('stroke', th.color)
@@ -993,11 +1038,11 @@ function renderTrendChart() {
     refLine.setAttribute('opacity', '0.7')
 
     const refText = document.createElementNS(ns, 'text')
-    refText.setAttribute('x', String(W - padX - 4))
+    refText.setAttribute('x', String(W - 18))
     refText.setAttribute('y', String(Math.max(12, y - 5)))
     refText.setAttribute('text-anchor', 'end')
     refText.setAttribute('fill', th.color)
-    refText.setAttribute('font-size', '12')
+    refText.setAttribute('font-size', '11')
     refText.setAttribute('font-family', 'JetBrains Mono, Consolas, monospace')
     refText.textContent = th.label
     svg.append(refLine, refText)
@@ -1008,7 +1053,7 @@ function renderTrendChart() {
   const ecoText = ecoSum
     ? ` ｜ 无人待机 ${ecoSum.unoccupiedCount}/${ecoSum.total} 条 · 自然光达标(≥300lx) ${ecoSum.daylightCount}/${ecoSum.total} 条`
     : ''
-  summaryEl.textContent = `${meta.label} · 样本 ${points.length} 条 · 最低 ${minVal}${meta.unit} · 最高 ${maxVal}${meta.unit} · 均值 ${avg}${meta.unit}${ecoText}`
+  summaryEl.textContent = `${meta.label} · 样本 ${points.length} 条 · 最低 ${rawMin}${meta.unit} · 最高 ${rawMax}${meta.unit} · 均值 ${avg}${meta.unit}${ecoText}`
 }
 
 function renderLcdMirror(t) {
@@ -1069,6 +1114,31 @@ for (const btn of document.querySelectorAll('[data-trend-metric]')) {
       b.classList.toggle('active', b === btn)
     }
     renderTrendChart()
+  })
+}
+
+// 首次访问启动页：点击“开启节能”后平滑进入控制页面
+const gateEl = document.getElementById('gate')
+const gateBtn = document.getElementById('gate-btn')
+if (gateEl && gateBtn) {
+  document.body.style.overflow = 'hidden'
+  gateBtn.focus()
+  gateBtn.addEventListener('click', () => {
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    gateEl.classList.add('is-leaving')
+    document.body.style.overflow = ''
+    if (reduced) {
+      gateEl.hidden = true
+      return
+    }
+    let done = false
+    const finish = () => {
+      if (done) return
+      done = true
+      gateEl.hidden = true
+    }
+    gateEl.addEventListener('transitionend', finish, { once: true })
+    setTimeout(finish, 760)
   })
 }
 
