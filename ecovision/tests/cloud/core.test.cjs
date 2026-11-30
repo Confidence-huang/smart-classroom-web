@@ -86,7 +86,28 @@ test('ACK confirms history only; wrong boot/unrelated ID cannot confirm', () => 
   assert.equal(c.view().commands[0].state, 'PENDING');
   send('ack', ack);
   assert.equal(c.view().commands[0].state, 'APPLIED');
-  assert.deepEqual(c.view().devices[0].telemetry, telemetry);
+  assert.deepEqual(c.view().devices[0].telemetry, { ...telemetry, device_moved: false, imu_valid: false });
+});
+test('device state keeps tamper flags independent and accepts missing flags on all telemetry revisions', () => {
+  const { c, send, telemetry } = setup();
+  const revisions = [
+    {},
+    { v: '1.1.0', fan_level: 1 },
+    { v: '1.2.0', fan_level: 1 },
+    { v: '1.3.0', fan_level: 1, ac_on: false, ac_temp_c: 26, ac_mode: 'COOL' },
+  ];
+  let seq = telemetry.seq;
+  for (const revision of revisions) {
+    for (const moved of [true, false, undefined]) {
+      const payload = { ...telemetry, ...revision, seq: ++seq, device_moved: moved, imu_valid: moved === false ? true : undefined };
+      assert.equal(send('telemetry', payload), true);
+      const latest = c.view().devices[0].telemetry;
+      assert.equal(latest.device_moved, moved ?? false);
+      assert.equal(latest.imu_valid, moved === false);
+      assert.deepEqual(latest.faults, telemetry.faults);
+    }
+  }
+  assert.equal(send('telemetry', { ...telemetry, seq: ++seq, device_moved: 'true' }), false);
 });
 test('10 seconds without ACK means unknown; late ACK updates history', () => {
   const { c, command, send, advance } = setup();

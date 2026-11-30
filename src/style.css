@@ -334,6 +334,17 @@ select:focus-visible {
   padding-bottom: 56px;
 }
 
+.movement-alert {
+  margin-top: 16px;
+  padding: 12px 16px;
+  border: 1px solid #eb9a9a;
+  border-inline-start: 4px solid #b91c1c;
+  border-radius: 8px;
+  background: #fef2f2;
+  color: #991b1b;
+  font-weight: 700;
+}
+
 .hero-stage {
   padding: 42px 0 34px;
 }

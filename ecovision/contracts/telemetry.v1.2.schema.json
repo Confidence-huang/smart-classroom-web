@@ -32,6 +32,8 @@
     "fan_level"
   ],
   "properties": {
+    "device_moved": { "type": "boolean" },
+    "imu_valid": { "type": "boolean" },
     "v": {
       "const": "1.2.0"
     },

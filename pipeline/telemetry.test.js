@@ -44,3 +44,18 @@ test('支持 SGP30 空气质量与外接 BH1750 lx 字段', () => {
   assert.equal(parsed.eco2_ppm, 412)
   assert.equal(parsed.tvoc_ppb, 8)
 })
+
+test('移动和 IMU 状态保留布尔值，旧固件字段缺省为 false', () => {
+  const base = sample(4, 'movement')
+  for (const moved of [true, false, undefined]) {
+    const payload = { ...base, device_moved: moved, imu_valid: moved === false }
+    const parsed = read(Buffer.from(JSON.stringify(payload)))
+    assert.equal(parsed.device_moved, moved ?? false)
+    assert.equal(parsed.imu_valid, moved === false)
+  }
+  const old = read(Buffer.from(JSON.stringify(base)))
+  assert.equal(old.device_moved, false)
+  assert.equal(old.imu_valid, false)
+  assert.throws(() => read(JSON.stringify({ ...base, device_moved: 'false' })), /device_moved/)
+  assert.throws(() => read(JSON.stringify({ ...base, imu_valid: null })), /imu_valid/)
+})
