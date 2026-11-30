@@ -86,6 +86,9 @@ class Cloud {
           d.status = null; d.telemetry = null;
         }
         if (!newer(p.seq, d.telemetry?.seq)) throw Error('OLD_SEQUENCE');
+        // Normalize optional fields once, after full wire validation. Old firmware reports neither.
+        p.device_moved ??= false;
+        p.imu_valid ??= false;
         d.telemetry = p; d.seen = this.now(); d.last_received_at = new Date().toISOString();
       } else {
         if (!d.telemetry || p.boot_id !== d.telemetry.boot_id) throw Error('UNCONFIRMED_BOOT');

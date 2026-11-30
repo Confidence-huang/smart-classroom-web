@@ -52,6 +52,9 @@ test('TLS MQTT telemetry, independent identity ACL, Node-RED HTTP/socket authent
   assert.equal((await fetch(url+'/flows',{headers})).status,404);
   const state=await (await fetch(url+'/api/state',{headers})).json();
   assert.equal(state.commands[0].state,'APPLIED');
+  assert.equal(state.devices[0].telemetry.device_moved,false);
+  assert.equal(state.devices[0].telemetry.imu_valid,false);
+  assert.equal(state.devices[0].telemetry.tts_muted,undefined);
   const latest = url+'/api/monitor/sim001/latest';
   const monitorHeaders = { Authorization: 'Bearer '+config.monitor.token };
   const sampleConfigPath = path.join(dir,'sample.local.json');
@@ -111,9 +114,13 @@ test('TLS MQTT telemetry, independent identity ACL, Node-RED HTTP/socket authent
   const [grant]=await acDevice.subscribeAsync('ecovision/sim002/cmd',{qos:1});
   assert.equal(grant.qos,1);
   const acTelemetry={...observed,device_id:'sim002',boot_id:'acdef123',seq:1,control_epoch:0,
-    ts:Math.floor(Date.now()/1000),mode:'AUTO',hold_remaining_s:0,v:'1.2.0'};
+    ts:Math.floor(Date.now()/1000),mode:'AUTO',hold_remaining_s:0,v:'1.2.0',device_moved:true,imu_valid:true,tts_muted:true};
   await acDevice.publishAsync('ecovision/sim002/telemetry',JSON.stringify(acTelemetry),{qos:1});
   await until(()=>app.bridge.cloud.view().devices[1].ac_control_available);
+  const acState=await (await fetch(url+'/api/state',{headers})).json();
+  assert.equal(acState.devices[1].telemetry.device_moved,true);
+  assert.equal(acState.devices[1].telemetry.imu_valid,true);
+  assert.equal(acState.devices[1].telemetry.tts_muted,true);
   let remoteAc;
   acDevice.on('message',(topic,bytes,packet)=>{
     if (!packet.retain) remoteAc=JSON.parse(bytes);
@@ -192,6 +199,11 @@ test('allow_public_control enables passwordless same-origin /api/state, /api/con
 
   const mockPublic = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json' });
+    if (req.url === '/api/telemetry') {
+      const latest = { device_moved: true, imu_valid: false };
+      res.end(JSON.stringify({ latest, history: [latest] }));
+      return;
+    }
     res.end(JSON.stringify({ proxied: req.url, method: req.method }));
   });
   await new Promise(resolve => mockPublic.listen(0, '127.0.0.1', resolve));
@@ -218,7 +230,8 @@ test('allow_public_control enables passwordless same-origin /api/state, /api/con
     assert.equal(body.public_control, true);
 
     const tel = await (await fetch(`${base}/api/telemetry`)).json();
-    assert.equal(tel.proxied, '/api/telemetry');
+    assert.deepEqual(tel.latest, { device_moved: true, imu_valid: false });
+    assert.deepEqual(tel.history, [tel.latest]);
     const agent = await (await fetch(`${base}/api/agent/status`)).json();
     assert.equal(agent.proxied, '/api/agent/status');
     const agentPost = await (await fetch(`${base}/api/agent`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"question":"test"}' })).json();
@@ -237,5 +250,85 @@ test('allow_public_control enables passwordless same-origin /api/state, /api/con
     await srv.stop();
     await new Promise(resolve => mockPublic.close(resolve));
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('history service migrates existing rows and returns movement as JSON booleans', { timeout: 15000 }, async t => {
+  const { DatabaseSync } = require('node:sqlite');
+  const { once } = require('node:events');
+  const { spawn } = require('node:child_process');
+  const { createServer } = require('node:net');
+  const { Aedes } = dep('aedes');
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'eco-motion-history-'));
+  const file = path.join(dir, 'history.sqlite');
+  const close = [() => fs.rmSync(dir, { recursive: true, force: true })];
+  t.after(async () => { for (const cleanup of close.reverse()) await cleanup(); });
+
+  // Seed the preceding SQLite layouts before starting the real MQTT history process.
+  const db = new DatabaseSync(file);
+  db.exec(`CREATE TABLE telemetry (
+    device_id TEXT, seq INTEGER, room_id TEXT, captured_at TEXT, received_at TEXT,
+    simulated INTEGER, people_count INTEGER, temperature_c REAL, humidity_pct REAL, light_lux REAL
+  );
+  INSERT INTO telemetry VALUES ('ev001', 1, 'room01', '2026-01-01T00:00:00Z',
+    '2026-01-01T00:00:00Z', 0, 1, 23, 51, 105);
+  CREATE TABLE telemetry_v2 (
+    device_id TEXT NOT NULL, seq INTEGER NOT NULL, room_id TEXT NOT NULL,
+    captured_at TEXT NOT NULL, received_at TEXT NOT NULL, simulated INTEGER NOT NULL,
+    people_count INTEGER, temperature_c REAL NOT NULL, humidity_pct REAL NOT NULL,
+    light_lux REAL, light_raw_u16 INTEGER, air_valid INTEGER, air_status INTEGER,
+    eco2_ppm INTEGER, tvoc_ppb INTEGER, PRIMARY KEY(device_id, seq)
+  );
+  INSERT INTO telemetry_v2 VALUES ('ev001', 2, 'room01', '2026-01-01T00:01:00Z',
+    '2026-01-01T00:01:00Z', 0, NULL, 23, 51, 105, NULL, 1, 0, 425, 12);`);
+  db.close();
+
+  const broker = await Aedes.createBroker();
+  const server = createServer(broker.handle); // Loopback only, with fixture topics and database.
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  close.push(() => new Promise(resolve => server.close(() => broker.close(resolve))));
+  const mqttUrl = `mqtt://127.0.0.1:${server.address().port}`;
+  const topic = 'classroom/test/telemetry';
+  const history = spawn(process.execPath, [path.resolve(__dirname, '../../../pipeline/history.js')], {
+    env: { ...process.env, MQTT_URL: mqttUrl, MQTT_TOPIC: topic, HISTORY_DB: file,
+      HISTORY_PORT: '0', HISTORY_API_ONLY: '1', ALLOW_PLAINTEXT_TEST: '1' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let logs = '';
+  history.stdout.on('data', chunk => { logs += chunk; });
+  history.stderr.on('data', chunk => { logs += chunk; });
+  close.push(async () => {
+    if (history.exitCode === null && history.signalCode === null) {
+      const exit = once(history, 'exit');
+      history.kill();
+      await exit;
+    }
+  });
+  await until(() => logs.includes('SITE_READY') && logs.includes('SUBSCRIBED') || history.exitCode !== null);
+  assert.match(logs, /SUBSCRIBED/, logs);
+  const [, origin] = /SITE_READY (http:\/\/127\.0\.0\.1:\d+)/.exec(logs);
+  const get = async () => (await fetch(origin + '/api/telemetry')).json();
+  const seeded = await get();
+  assert.deepEqual(seeded.history.map(row => [row.seq, row.device_moved, row.imu_valid]), [[2, false, false], [1, false, false]]);
+  assert.equal(seeded.latest.eco2_ppm, 425);
+  assert.equal(seeded.latest.tts_muted, null);
+
+  const sender = await mqtt.connectAsync(mqttUrl, { reconnectPeriod: 0 });
+  close.push(() => sender.endAsync(true));
+  const payload = { schema_version: 1, type: 'telemetry', device_id: 'ev001', room_id: 'room01',
+    captured_at: new Date().toISOString(), simulated: false, people_count: null,
+    temperature_c: 23, humidity_pct: 51, light_lux: 105 };
+  for (const [index, moved] of [true, false, undefined].entries()) {
+    const seq = index + 3;
+    const imu_valid = moved === false ? true : undefined;
+    await sender.publishAsync(topic, JSON.stringify({ ...payload, seq, device_moved: moved, imu_valid, tts_muted: moved }), { qos: 1 });
+    await until(() => logs.includes(`"seq":${seq}`));
+    const { latest, history: rows } = await get();
+    assert.equal(latest.seq, seq);
+    assert.equal(latest.device_moved, moved ?? false);
+    assert.equal(latest.imu_valid, imu_valid ?? false);
+    assert.equal(latest.tts_muted, moved ?? null);
+    assert.deepEqual(rows.find(row => row.seq === 3).device_moved, true);
   }
 });
