@@ -1,7 +1,7 @@
-/* Bind the movement banner to public telemetry until the ECS control stream reports. */
+/* Sync the device's movement and voice indicators. ECS prefers its control telemetry. */
 import { newerTelemetryTimestamp } from './telemetry-time.js' // Discard older responses from polling.
 
-export function movementAlert(banner) {
+export function deviceStatus(banner, voice) {
   let fromControl = false
   let displayedAt = 0
 
@@ -13,5 +13,6 @@ export function movementAlert(banner) {
     displayedAt = time
     // A previously latched alarm can still be true while the accelerometer is offline.
     banner.hidden = telemetry.device_moved !== true
+    voice.textContent = telemetry.tts_muted === true ? '语音 静音' : telemetry.tts_muted === false ? '语音 开启' : '语音 —'
   }
 }

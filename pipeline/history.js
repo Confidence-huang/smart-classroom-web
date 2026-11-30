@@ -47,6 +47,7 @@ const historyColumns = new Set(db.prepare('PRAGMA table_info(telemetry_v2)').all
 for (const [name, definition] of Object.entries({
   air_valid: 'INTEGER', air_status: 'INTEGER', eco2_ppm: 'INTEGER', tvoc_ppb: 'INTEGER',
   device_moved: 'INTEGER NOT NULL DEFAULT 0', imu_valid: 'INTEGER NOT NULL DEFAULT 0',
+  tts_muted: 'INTEGER', // Existing rows have no voice state until a compatible device reports it.
 })) {
   if (!historyColumns.has(name)) db.exec(`ALTER TABLE telemetry_v2 ADD COLUMN ${name} ${definition}`)
 }
@@ -61,8 +62,8 @@ if (legacy) db.exec(`INSERT OR IGNORE INTO telemetry_v2 (
 db.exec('COMMIT')
 const save = db.prepare(`INSERT OR IGNORE INTO telemetry_v2 (
   device_id, seq, room_id, captured_at, received_at, simulated, people_count, temperature_c, humidity_pct,
-  light_lux, light_raw_u16, air_valid, air_status, eco2_ppm, tvoc_ppb, device_moved, imu_valid
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+  light_lux, light_raw_u16, air_valid, air_status, eco2_ppm, tvoc_ppb, device_moved, imu_valid, tts_muted
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 const recent = db.prepare(`SELECT * FROM telemetry_v2 ORDER BY received_at DESC, seq DESC LIMIT ?`)
 const client = mqtt.connect(url, {
   username: process.env.MQTT_USER,
@@ -91,7 +92,8 @@ client.on('message', (receivedTopic, bytes) => {
       new Date().toISOString(), Number(data.simulated), data.people_count,
       data.temperature_c, data.humidity_pct, data.light_lux, data.light_raw_u16 ?? null,
       data.air_valid == null ? null : Number(data.air_valid), data.air_status ?? null,
-      data.eco2_ppm ?? null, data.tvoc_ppb ?? null, Number(data.device_moved), Number(data.imu_valid))
+      data.eco2_ppm ?? null, data.tvoc_ppb ?? null, Number(data.device_moved), Number(data.imu_valid),
+      data.tts_muted === undefined ? null : Number(data.tts_muted))
     console.log(result.changes ? 'STORED' : 'DUPLICATE', JSON.stringify({ seq: data.seq, device_id: data.device_id }))
   } catch (error) { console.error('INVALID_MESSAGE', error.message) }
 })
@@ -115,6 +117,7 @@ const server = createServer(async (request, response) => {
       // Convert SQLite's 0/1 back to the original JSON booleans for the dashboard.
       const rows = recent.all(20).map(row => ({
         ...row, simulated: Boolean(row.simulated), device_moved: row.device_moved === 1, imu_valid: row.imu_valid === 1,
+        tts_muted: row.tts_muted === null ? null : row.tts_muted === 1,
       }))
       response.writeHead(200, { ...cors, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
       response.end(JSON.stringify({ broker_connected: connected, topic, latest: rows[0] || null, history: rows }))

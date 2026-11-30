@@ -54,6 +54,7 @@ test('TLS MQTT telemetry, independent identity ACL, Node-RED HTTP/socket authent
   assert.equal(state.commands[0].state,'APPLIED');
   assert.equal(state.devices[0].telemetry.device_moved,false);
   assert.equal(state.devices[0].telemetry.imu_valid,false);
+  assert.equal(state.devices[0].telemetry.tts_muted,undefined);
   const latest = url+'/api/monitor/sim001/latest';
   const monitorHeaders = { Authorization: 'Bearer '+config.monitor.token };
   const sampleConfigPath = path.join(dir,'sample.local.json');
@@ -113,12 +114,13 @@ test('TLS MQTT telemetry, independent identity ACL, Node-RED HTTP/socket authent
   const [grant]=await acDevice.subscribeAsync('ecovision/sim002/cmd',{qos:1});
   assert.equal(grant.qos,1);
   const acTelemetry={...observed,device_id:'sim002',boot_id:'acdef123',seq:1,control_epoch:0,
-    ts:Math.floor(Date.now()/1000),mode:'AUTO',hold_remaining_s:0,v:'1.2.0',device_moved:true,imu_valid:true};
+    ts:Math.floor(Date.now()/1000),mode:'AUTO',hold_remaining_s:0,v:'1.2.0',device_moved:true,imu_valid:true,tts_muted:true};
   await acDevice.publishAsync('ecovision/sim002/telemetry',JSON.stringify(acTelemetry),{qos:1});
   await until(()=>app.bridge.cloud.view().devices[1].ac_control_available);
   const acState=await (await fetch(url+'/api/state',{headers})).json();
   assert.equal(acState.devices[1].telemetry.device_moved,true);
   assert.equal(acState.devices[1].telemetry.imu_valid,true);
+  assert.equal(acState.devices[1].telemetry.tts_muted,true);
   let remoteAc;
   acDevice.on('message',(topic,bytes,packet)=>{
     if (!packet.retain) remoteAc=JSON.parse(bytes);
@@ -310,6 +312,7 @@ test('history service migrates existing rows and returns movement as JSON boolea
   const seeded = await get();
   assert.deepEqual(seeded.history.map(row => [row.seq, row.device_moved, row.imu_valid]), [[2, false, false], [1, false, false]]);
   assert.equal(seeded.latest.eco2_ppm, 425);
+  assert.equal(seeded.latest.tts_muted, null);
 
   const sender = await mqtt.connectAsync(mqttUrl, { reconnectPeriod: 0 });
   close.push(() => sender.endAsync(true));
@@ -319,12 +322,13 @@ test('history service migrates existing rows and returns movement as JSON boolea
   for (const [index, moved] of [true, false, undefined].entries()) {
     const seq = index + 3;
     const imu_valid = moved === false ? true : undefined;
-    await sender.publishAsync(topic, JSON.stringify({ ...payload, seq, device_moved: moved, imu_valid }), { qos: 1 });
+    await sender.publishAsync(topic, JSON.stringify({ ...payload, seq, device_moved: moved, imu_valid, tts_muted: moved }), { qos: 1 });
     await until(() => logs.includes(`"seq":${seq}`));
     const { latest, history: rows } = await get();
     assert.equal(latest.seq, seq);
     assert.equal(latest.device_moved, moved ?? false);
     assert.equal(latest.imu_valid, imu_valid ?? false);
+    assert.equal(latest.tts_muted, moved ?? null);
     assert.deepEqual(rows.find(row => row.seq === 3).device_moved, true);
   }
 });

@@ -6,7 +6,7 @@
 import mqtt from 'mqtt'              // 浏览器经 WSS 使用 MQTT，不依赖电脑串口。
 import { publicApiBase } from './public-api.js' // 使用部署配置选择只读 API。
 import { newerTelemetryTimestamp } from './telemetry-time.js' // 两个接收入口使用同一时间校验。
-import { movementAlert } from './movement-alert.js' // 将两条遥测路径接到同一个顶部横幅。
+import { deviceStatus } from './device-status.js' // 将同一条遥测用于顶部告警和语音状态。
 import { evaluateEcoStatus, summarizeEcoHistory, TREND_THRESHOLDS } from './eco-diagnostics.js' // 纯前端节能策略诊断。
 import './style.css'                 // 看板在电脑和手机上共用同一套布局。
 
@@ -38,7 +38,7 @@ const readings = {                            // 约定草案；队长确认数�
   light_lux: 'light-lux',                      // 环境照度，单位 lx。
 }
 const state = { client: null, telemetryTopic: '', lastTelemetry: 0, simulated: false, historyAPI: '', historyConnected: false, messages: 0, agentEnabled: false, agentBusy: false, agentModel: '' } // 仅在当前页面内存中保留连接和显示状态。
-const showMovement = movementAlert(document.getElementById('movement-alert'))
+const showDeviceStatus = deviceStatus(document.getElementById('movement-alert'), document.getElementById('lcd-badge-voice'))
 
 // --- 更新连接反馈 ---
 function showConnection(label, detail, kind) {
@@ -90,7 +90,7 @@ function showTelemetry(data, receivedAt = new Date().toISOString()) {
   if (rawLight) elements['light-lux'].textContent = String(data.light_raw_u16)
   elements['light-unit'].textContent = rawLight ? 'ADC' : 'lx'
   state.lastTelemetry = capturedAt // 只有有效、较新的样本才能推进时间。
-  showMovement(data, data.captured_at) // Pages 和手动 MQTT 连接使用公开遥测。
+  showDeviceStatus(data, data.captured_at) // Pages 和手动 MQTT 连接使用公开遥测。
   state.simulated = data.simulated === true       // 看板显式区分模拟和真实采样。
   const simulatedSource = data.source === 'stm32_micropython_sim' ? '板端模拟 · 非传感器实测' : '电脑生成 · 非实物采集'
   elements['people-source'].textContent = state.simulated ? simulatedSource : data.people_count == null ? 'K230 尚未接入' : '来自 K230，经 STM32 上报'
@@ -697,7 +697,7 @@ function renderControlPanel(view) {
   }
   const t = dev.telemetry || {}
   if (ecsSite && dev.telemetry && !dev.simulated) {
-    showMovement(t, dev.last_received_at, true) // 正式流独立于兼容历史是否成功落库。
+    showDeviceStatus(t, dev.last_received_at, true) // 正式流独立于兼容历史是否成功落库。
   }
   const online = Boolean(dev.can_control)
   ctrlEls.pill.textContent = dev.connection || (online ? 'ONLINE' : 'STALE')

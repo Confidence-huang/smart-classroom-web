@@ -34,6 +34,7 @@
   "properties": {
     "device_moved": { "type": "boolean" },
     "imu_valid": { "type": "boolean" },
+    "tts_muted": { "type": "boolean" },
     "v": {
       "const": "1.1.0"
     },
