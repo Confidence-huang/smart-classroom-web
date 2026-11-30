@@ -13,7 +13,8 @@ WorkingDirectory=/home/project51deploy/apps/classroom-history
 Environment=HISTORY_PORT=8900
 Environment=HISTORY_DB=/var/lib/project51-classroom/emqx-public.sqlite
 Environment=HISTORY_API_ONLY=1
-Environment=CORS_ALLOW_ORIGIN=https://confidence-huang.github.io
+# The gateway preserves the browser Origin, so the API must also allow both unified hosts.
+Environment=CORS_ALLOW_ORIGIN=https://confidence-huang.github.io,https://smartroom.careerpathdesk.com,https://control.careerpathdesk.com
 EnvironmentFile=/etc/project51-classroom/public-api.env
 EnvironmentFile=-/etc/project51-classroom/llm-agent.env
 ExecStart=/opt/project51-classroom/node-v26.13.1/bin/node /home/project51deploy/apps/classroom-history/pipeline/history.js

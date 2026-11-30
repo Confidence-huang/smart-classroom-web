@@ -197,14 +197,24 @@ test('allow_public_control enables passwordless same-origin /api/state, /api/con
   assert.equal(authorized({ headers: { host: '127.0.0.1:1880', origin: 'https://smartroom.example.test' } }, cfg), true);
   assert.equal(authorized({ headers: { host: '127.0.0.1:1880', origin: 'https://evil.example.invalid' } }, cfg), false);
 
-  const mockPublic = http.createServer((req, res) => {
-    res.writeHead(200, { 'Content-Type': 'application/json' });
+  // Exercise the real upstream Origin check with the allowlist shipped to ECS.
+  const { parseAllowedOrigins } = await import('../../../pipeline/http-policy.js');
+  const { handleAgentRoute } = await import('../../../pipeline/agent.js');
+  const unit = fs.readFileSync(path.resolve(__dirname, '../../../deploy/project51-public-api.service'), 'utf8');
+  const allowedOrigins = parseAllowedOrigins(unit.match(/^Environment=CORS_ALLOW_ORIGIN=(.+)$/m)[1]);
+  const agent = {
+    getStatus: () => ({ enabled: true }),
+    ask: async ({ question }) => ({ status: 200, body: { question } }),
+  };
+  const mockPublic = http.createServer(async (req, res) => {
     if (req.url === '/api/telemetry') {
       const latest = { device_moved: true, imu_valid: false };
+      res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ latest, history: [latest] }));
       return;
     }
-    res.end(JSON.stringify({ proxied: req.url, method: req.method }));
+    if (await handleAgentRoute(req, res, { path: req.url, agent, allowedOrigins })) return;
+    res.writeHead(404).end();
   });
   await new Promise(resolve => mockPublic.listen(0, '127.0.0.1', resolve));
   const publicPort = mockPublic.address().port;
@@ -213,6 +223,7 @@ test('allow_public_control enables passwordless same-origin /api/state, /api/con
   const srv = await startServer({
     port: 0,
     allow_public_control: true,
+    allowed_origins: ['https://smartroom.careerpathdesk.com', 'https://control.careerpathdesk.com'],
     static_dir: staticDir,
     public_api_origin: `http://127.0.0.1:${publicPort}`,
     runtime: path.join(dir, 'runtime'),
@@ -232,10 +243,27 @@ test('allow_public_control enables passwordless same-origin /api/state, /api/con
     const tel = await (await fetch(`${base}/api/telemetry`)).json();
     assert.deepEqual(tel.latest, { device_moved: true, imu_valid: false });
     assert.deepEqual(tel.history, [tel.latest]);
-    const agent = await (await fetch(`${base}/api/agent/status`)).json();
-    assert.equal(agent.proxied, '/api/agent/status');
-    const agentPost = await (await fetch(`${base}/api/agent`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"question":"test"}' })).json();
-    assert.equal(agentPost.proxied, '/api/agent');
+    const agentStatus = await (await fetch(`${base}/api/agent/status`)).json();
+    assert.equal(agentStatus.enabled, true);
+    const ask = (endpoint, origin) => fetch(`${endpoint}/api/agent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: origin },
+      body: JSON.stringify({ question: 'test' }),
+    });
+    for (const origin of ['https://smartroom.careerpathdesk.com', 'https://control.careerpathdesk.com']) {
+      const response = await ask(base, origin);
+      const result = await response.json();
+      assert.equal(response.status, 200, JSON.stringify(result));
+      assert.deepEqual(result, { question: 'test' });
+    }
+    const direct = `http://127.0.0.1:${publicPort}`;
+    const pages = await ask(direct, 'https://confidence-huang.github.io');
+    assert.equal(pages.status, 200);
+    assert.equal(pages.headers.get('access-control-allow-origin'), 'https://confidence-huang.github.io');
+    const foreignAgent = await ask(direct, 'https://evil.example.invalid');
+    assert.equal(foreignAgent.status, 403);
+    assert.equal((await foreignAgent.json()).error, 'ORIGIN_NOT_ALLOWED');
+    assert.equal((await ask(base, 'https://evil.example.invalid')).status, 401);
 
     const foreign = await fetch(`${base}/api/state`, { headers: { Origin: 'https://evil.example.invalid' } });
     assert.equal(foreign.status, 401);
