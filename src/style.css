@@ -334,17 +334,6 @@ select:focus-visible {
   padding-bottom: 56px;
 }
 
-.movement-alert {
-  margin-top: 16px;
-  padding: 12px 16px;
-  border: 1px solid #eb9a9a;
-  border-inline-start: 4px solid #b91c1c;
-  border-radius: 8px;
-  background: #fef2f2;
-  color: #991b1b;
-  font-weight: 700;
-}
-
 .hero-stage {
   padding: 42px 0 34px;
 }
@@ -551,7 +540,7 @@ select:focus-visible {
 }
 
 .bento-sub {
-  grid-column: span 4;
+  grid-column: span 3;
 }
 
 .reading {
@@ -636,6 +625,19 @@ select:focus-visible {
 
 .reading-value-lg strong {
   font-size: clamp(34px, 2.8vw, 42px);
+}
+
+.reading-movement .reading-value strong {
+  /* 防移动状态比传感器数值长，窄屏沿用两列卡片。 */
+  font-size: clamp(20px, 2vw, 28px);
+}
+
+.reading-movement[data-tone="error"] {
+  background: #fff7f7;
+}
+
+.reading-movement[data-tone="error"] .reading-value strong {
+  color: #991b1b;
 }
 
 .reading-unit {
@@ -1849,7 +1851,7 @@ select:focus-visible {
     grid-column: span 6;
   }
   .bento-sub {
-    grid-column: span 4;
+    grid-column: span 6;
   }
   .workspace-grid {
     grid-template-columns: 1fr;

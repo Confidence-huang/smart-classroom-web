@@ -5,8 +5,8 @@
 */
 import mqtt from 'mqtt'              // 浏览器经 WSS 使用 MQTT，不依赖电脑串口。
 import { publicApiBase } from './public-api.js' // 使用部署配置选择只读 API。
-import { newerTelemetryTimestamp } from './telemetry-time.js' // 两个接收入口使用同一时间校验。
-import { deviceStatus } from './device-status.js' // 将同一条遥测用于顶部告警和语音状态。
+import { newerTelemetryTimestamp, TELEMETRY_STALE_MS } from './telemetry-time.js' // 两个接收入口使用同一时间校验。
+import { deviceStatus } from './device-status.js' // 将同一条遥测用于防移动卡和语音状态。
 import { evaluateEcoStatus, summarizeEcoHistory, TREND_THRESHOLDS } from './eco-diagnostics.js' // 纯前端节能策略诊断。
 import './style.css'                 // 看板在电脑和手机上共用同一套布局。
 
@@ -38,7 +38,12 @@ const readings = {                            // 约定草案；队长确认数�
   light_lux: 'light-lux',                      // 环境照度，单位 lx。
 }
 const state = { client: null, telemetryTopic: '', lastTelemetry: 0, simulated: false, historyAPI: '', historyConnected: false, messages: 0, agentEnabled: false, agentBusy: false, agentModel: '' } // 仅在当前页面内存中保留连接和显示状态。
-const showDeviceStatus = deviceStatus(document.getElementById('movement-alert'), document.getElementById('lcd-badge-voice'))
+const { update: showDeviceStatus, refreshMovement } = deviceStatus({
+  card: document.getElementById('movement-card'),
+  pill: document.getElementById('movement-pill'),
+  value: document.getElementById('movement-state'),
+  detail: document.getElementById('movement-detail'),
+}, document.getElementById('lcd-badge-voice'))
 
 // --- 更新连接反馈 ---
 function showConnection(label, detail, kind) {
@@ -51,10 +56,11 @@ function showConnection(label, detail, kind) {
 // --- 更新数据新鲜度 ---
 function showFreshness() {
   const age = Date.now() - state.lastTelemetry       // 以校验后的设备采样时间判断，重放不会刷新。
-  const live = (state.client?.connected || state.historyConnected) && age < 30_000
+  const live = (state.client?.connected || state.historyConnected) && age < TELEMETRY_STALE_MS
   const label = !state.lastTelemetry ? '等待数据' : state.simulated ? live ? '模拟数据（非实测）' : '模拟数据已过期' : live ? '实时数据' : '数据已过期'
   elements['data-pill'].textContent = label
   elements['data-pill'].className = `pill pill-${live ? 'live' : state.lastTelemetry ? 'warn' : 'idle'}`
+  refreshMovement() // 断线后没有新样本时，防移动卡仍会独立更新为超时。
 }
 
 // --- 保留最近消息供联调核对 ---
@@ -183,7 +189,7 @@ async function refreshHistory() {
       elements['latest-message-time'].textContent = `云端入库 ${new Date(data.latest.received_at).toLocaleString('zh-CN')}`
       if (!data.latest.simulated) {
         const ageMs = Date.now() - Date.parse(data.latest.received_at)
-        const active = data.broker_connected && Number.isFinite(ageMs) && ageMs < 30_000
+        const active = data.broker_connected && Number.isFinite(ageMs) && ageMs < TELEMETRY_STALE_MS
         if (elements['net-state']) elements['net-state'].textContent = active ? 'ONLINE' : 'OFFLINE'
         if (elements['link-pill']) {
           elements['link-pill'].textContent = active ? '已连接' : '已超时'

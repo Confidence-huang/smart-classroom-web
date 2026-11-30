@@ -10,8 +10,8 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-    <script type="module" crossorigin src="/smart-classroom-web/assets/index-BmBmT2Ro.js"></script>
-    <link rel="stylesheet" crossorigin href="/smart-classroom-web/assets/index-B65JBQLl.css">
+    <script type="module" crossorigin src="/smart-classroom-web/assets/index-C4M6CLgJ.js"></script>
+    <link rel="stylesheet" crossorigin href="/smart-classroom-web/assets/index-W5jTLllV.css">
   </head>
   <body>
     <!-- 明亮节能科技感背景：绿蓝渐变 + 流线飘带 + 几何图形装饰（低透明度不干扰阅读） -->
@@ -110,9 +110,6 @@
       </header>
 
       <main class="dashboard-main">
-        <div id="movement-alert" class="movement-alert" role="alert" hidden>
-          <span aria-hidden="true">⚠</span> 检测到设备被移动或倾斜，请检查安装位置
-        </div>
         <!-- 沉浸式首屏：左叙事排版 + 右侧实时 Canvas 空间波场 -->
         <section id="hero-stage" class="hero-stage" aria-labelledby="room-title">
           <div class="hero-depth-layer">
@@ -225,6 +222,17 @@
               <span id="net-unit" class="reading-unit">EC200U</span>
             </div>
             <p id="link-summary" class="reading-meta">等待 EC200U 上报消息</p>
+          </article>
+
+          <article id="movement-card" class="reading reading-movement bento-sub" aria-labelledby="movement-title">
+            <div class="reading-top">
+              <span id="movement-title">防移动监测</span>
+              <span id="movement-pill" class="pill pill-idle">待上报</span>
+            </div>
+            <div class="reading-value" role="status">
+              <strong id="movement-state">—</strong>
+            </div>
+            <p id="movement-detail" class="reading-meta">等待 LIS2DH12 上报</p>
           </article>
         </section>
 

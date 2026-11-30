@@ -108,9 +108,6 @@
       </header>
 
       <main class="dashboard-main">
-        <div id="movement-alert" class="movement-alert" role="alert" hidden>
-          <span aria-hidden="true">⚠</span> 检测到设备被移动或倾斜，请检查安装位置
-        </div>
         <!-- 沉浸式首屏：左叙事排版 + 右侧实时 Canvas 空间波场 -->
         <section id="hero-stage" class="hero-stage" aria-labelledby="room-title">
           <div class="hero-depth-layer">
@@ -223,6 +220,17 @@
               <span id="net-unit" class="reading-unit">EC200U</span>
             </div>
             <p id="link-summary" class="reading-meta">等待 EC200U 上报消息</p>
+          </article>
+
+          <article id="movement-card" class="reading reading-movement bento-sub" aria-labelledby="movement-title">
+            <div class="reading-top">
+              <span id="movement-title">防移动监测</span>
+              <span id="movement-pill" class="pill pill-idle">待上报</span>
+            </div>
+            <div class="reading-value" role="status">
+              <strong id="movement-state">—</strong>
+            </div>
+            <p id="movement-detail" class="reading-meta">等待 LIS2DH12 上报</p>
           </article>
         </section>
 
