@@ -14,7 +14,7 @@ import './style.css'                 // 看板在电脑和手机上共用同一�
 
 // --- 页面数据 ---
 const elements = Object.fromEntries( // 所有可变区域集中列出，便于队友找显示位置。
-  ['broker-pill','connection-detail','data-pill','last-updated','people-count','temperature-c','humidity-pct','light-lux','light-unit','air-conn-pill','air-quality','air-detail','net-state','people-source','temperature-source','humidity-source','light-source','link-pill','link-summary','flow-broker','flow-browser','receipt-label','message-list','message-count','latest-message','latest-message-time','history-list','history-count','history-status','open-agent-drawer','close-agent-drawer','anda-drawer-backdrop','anda-agent-drawer','agent-entry-pill','agent-entry-model-tag','anda-chat-view','anda-config-view','open-agent-config','back-to-chat','close-config-drawer','anda-topbar-model','anda-welcome-screen','anda-messages-list','anda-agent-form','anda-agent-input','anda-agent-submit','anda-platform-name','anda-platform-desc','anda-cfg-base-url','anda-cfg-key','anda-cfg-model','anda-toggle-key','anda-test-btn','anda-enter-chat-btn','anda-test-status','settings-dialog','connection-form','broker-host','broker-user','broker-password','telemetry-topic','history-api-url','form-message','settings-button','disconnect-button','close-settings']
+  ['broker-pill','connection-detail','data-pill','last-updated','people-count','temperature-c','humidity-pct','light-lux','light-unit','light-badge','air-conn-pill','air-quality','air-detail','net-state','people-source','temperature-source','humidity-source','light-source','link-pill','link-summary','flow-broker','flow-browser','receipt-label','message-list','message-count','latest-message','latest-message-time','history-list','history-count','history-status','open-agent-drawer','close-agent-drawer','anda-drawer-backdrop','anda-agent-drawer','agent-entry-pill','agent-entry-model-tag','anda-chat-view','anda-config-view','open-agent-config','back-to-chat','close-config-drawer','anda-topbar-model','anda-welcome-screen','anda-messages-list','anda-agent-form','anda-agent-input','anda-agent-submit','anda-platform-name','anda-platform-desc','anda-cfg-base-url','anda-cfg-key','anda-cfg-model','anda-toggle-key','anda-test-btn','anda-enter-chat-btn','anda-test-status','settings-dialog','connection-form','broker-host','broker-user','broker-password','telemetry-topic','history-api-url','form-message','settings-button','disconnect-button','close-settings']
     .map(id => [id, document.getElementById(id)])
 )
 
@@ -86,6 +86,12 @@ function showMessage(topic, label, payload) {
   elements['latest-message-time'].textContent = `本机接收 ${time.textContent}`
 }
 
+function formatLightReading(row) {
+  if (Number.isInteger(row.light_raw_u16)) return `${row.light_raw_u16} ADC`
+  if (typeof row.light_lux === 'number' && Number.isFinite(row.light_lux)) return `${row.light_lux} lx`
+  return '—'
+}
+
 // --- 仅按已约定格式显示真实遥测 ---
 function showTelemetry(data, receivedAt = new Date().toISOString()) {
   const capturedAt = newerTelemetryTimestamp(data.captured_at, state.lastTelemetry)
@@ -94,9 +100,12 @@ function showTelemetry(data, receivedAt = new Date().toISOString()) {
     const value = data[field]
     elements[id].textContent = typeof value === 'number' && Number.isFinite(value) ? String(value) : '—'
   }
-  const rawLight = Number.isInteger(data.light_raw_u16) && data.light_lux == null
-  if (rawLight) elements['light-lux'].textContent = String(data.light_raw_u16)
-  elements['light-unit'].textContent = rawLight ? 'ADC' : 'lx'
+  const hasOnboardAdc = Number.isInteger(data.light_raw_u16)
+  const useLuxFallback = !hasOnboardAdc && typeof data.light_lux === 'number' && Number.isFinite(data.light_lux)
+  if (hasOnboardAdc) elements['light-lux'].textContent = String(data.light_raw_u16)
+  else if (!useLuxFallback) elements['light-lux'].textContent = '—'
+  elements['light-unit'].textContent = useLuxFallback ? 'lx' : 'ADC'
+  if (elements['light-badge']) elements['light-badge'].textContent = useLuxFallback ? 'BH1750' : '板载光敏'
   state.lastTelemetry = capturedAt // 只有有效、较新的样本才能推进时间。
   showDeviceStatus(data, data.captured_at) // Pages 和手动 MQTT 连接使用公开遥测。
   state.simulated = data.simulated === true       // 看板显式区分模拟和真实采样。
@@ -104,7 +113,7 @@ function showTelemetry(data, receivedAt = new Date().toISOString()) {
   elements['people-source'].textContent = state.simulated ? simulatedSource : data.people_count == null ? 'K230 尚未接入' : '来自 K230，经 STM32 上报'
   elements['temperature-source'].textContent = state.simulated ? simulatedSource : '板载 AHT20 实测'
   elements['humidity-source'].textContent = state.simulated ? simulatedSource : '板载 AHT20 实测'
-  elements['light-source'].textContent = state.simulated ? simulatedSource : rawLight ? '板载光敏电阻 · 未标定 lx' : '外接 BH1750 实测'
+  elements['light-source'].textContent = state.simulated ? simulatedSource : useLuxFallback ? '外接 BH1750 实测' : 'EC200U 扩展板光敏电阻 (GL5528)'
   updateAirCard(data)
   elements['last-updated'].textContent = `${state.simulated ? '模拟 · ' : ''}接收 ${new Date(receivedAt).toLocaleTimeString('zh-CN', { hour12: false })}`
   showFreshness()
@@ -174,7 +183,7 @@ async function refreshHistory() {
       const time = document.createElement('time')
       time.textContent = `${row.simulated ? '模拟 · ' : ''}#${row.seq} · ${new Date(row.received_at).toLocaleString('zh-CN')}`
       const people = row.people_count == null ? '人数待接入' : `${row.people_count} 人`
-      const light = row.light_lux == null ? `${row.light_raw_u16} ADC` : `${row.light_lux} lx`
+      const light = formatLightReading(row)
       const air = row.air_valid && row.eco2_ppm != null ? ` · eCO₂ ${row.eco2_ppm} ppm` : ''
       item.append(time, `${people} · ${row.temperature_c} °C · ${row.humidity_pct}% · ${light}${air}`)
       elements['history-list'].append(item)     // textContent 路径，不执行云端载荷中的 HTML。
@@ -213,7 +222,7 @@ async function refreshHistory() {
           const strong = document.createElement('strong')
           strong.textContent = `${row.simulated ? '模拟样本' : '云端入库'} #${row.seq}`
           const code = document.createElement('code')
-          const light = row.light_lux == null ? `${row.light_raw_u16} ADC` : `${row.light_lux} lx`
+          const light = formatLightReading(row)
           const air = row.air_valid && row.eco2_ppm != null ? ` · eCO₂ ${row.eco2_ppm} ppm` : ''
           code.textContent = `${row.people_count ?? '—'} 人 · ${row.temperature_c} °C · ${row.humidity_pct}% · ${light}${air}`
           body.append(strong, code)
@@ -911,7 +920,11 @@ const trendState = { metric: 'temp', samples: [] }
 const trendMeta = {
   temp: { label: '温度', unit: '°C', extract: r => (r.temperature_c == null ? null : Number(r.temperature_c)) },
   humidity: { label: '湿度', unit: '%', extract: r => (r.humidity_pct == null ? null : Number(r.humidity_pct)) },
-  light: { label: '光照', unit: 'lx', extract: r => (r.light_lux == null ? null : Number(r.light_lux)) },
+  light: {
+    label: '光照',
+    unit: 'ADC',
+    extract: r => (Number.isInteger(r.light_raw_u16) ? Number(r.light_raw_u16) : (r.light_lux == null ? null : Number(r.light_lux))),
+  },
   people: { label: '人数', unit: '人', extract: r => (r.people_count == null ? null : Number(r.people_count)) },
 }
 
