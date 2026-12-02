@@ -10,7 +10,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-    <script type="module" crossorigin src="/smart-classroom-web/assets/index-C4M6CLgJ.js"></script>
+    <script type="module" crossorigin src="/smart-classroom-web/assets/index-0iX1DKnr.js"></script>
     <link rel="stylesheet" crossorigin href="/smart-classroom-web/assets/index-W5jTLllV.css">
   </head>
   <body>
@@ -191,13 +191,13 @@
           <article class="reading bento-sub">
             <div class="reading-top">
               <span>环境光照</span>
-              <span class="reading-badge">BH1750</span>
+              <span id="light-badge" class="reading-badge">板载光敏</span>
             </div>
             <div class="reading-value">
               <strong id="light-lux">—</strong>
-              <span id="light-unit" class="reading-unit">lx</span>
+              <span id="light-unit" class="reading-unit">ADC</span>
             </div>
-            <p id="light-source" class="reading-meta">计划由外接 BH1750 提供</p>
+            <p id="light-source" class="reading-meta">EC200U 扩展板光敏电阻 (GL5528)</p>
           </article>
 
           <article class="reading bento-sub">
@@ -257,6 +257,21 @@
                 <div id="trend-empty" class="trend-empty">连接并收到至少 2 条历史样本后自动绘制变化曲线。</div>
               </div>
               <div id="trend-summary" class="trend-summary"></div>
+            </section>
+
+            <section id="offline-events-panel" class="surface-card logs-panel reveal-block" aria-labelledby="offline-events-title" hidden>
+              <div class="panel-head">
+                <h2 id="offline-events-title">断网期间事件回看</h2>
+                <span class="pill pill-idle">历史补报</span>
+              </div>
+              <p id="offline-events-status" class="panel-note" role="status">正在读取断网历史…</p>
+              <ul id="offline-events-list" class="clean-list history-clean-list" aria-label="已补报的断网事件"></ul>
+            </section>
+
+            <section id="device-diagnostics-panel" class="surface-card logs-panel reveal-block" aria-labelledby="device-diagnostics-title" hidden>
+              <div class="panel-head"><h2 id="device-diagnostics-title">设备上传诊断</h2></div>
+              <p id="device-diagnostics-status" class="panel-note" role="status"></p>
+              <ul id="device-diagnostics-list" class="clean-list history-clean-list" aria-label="设备诊断报告"></ul>
             </section>
 
             <section class="surface-card logs-panel reveal-block" aria-labelledby="logs-title">
