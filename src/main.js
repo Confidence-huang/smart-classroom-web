@@ -8,6 +8,7 @@ import { publicApiBase } from './public-api.js' // 使用部署配置选择只�
 import { newerTelemetryTimestamp, TELEMETRY_STALE_MS } from './telemetry-time.js' // 两个接收入口使用同一时间校验。
 import { deviceStatus } from './device-status.js' // 将同一条遥测用于防移动卡和语音状态。
 import { startOfflineEvents } from './offline-events.js' // 断网历史使用独立 API 和卡片。
+import { startUploadedDiagnostics } from './uploaded-diagnostics.js'
 import { evaluateEcoStatus, summarizeEcoHistory, TREND_THRESHOLDS } from './eco-diagnostics.js' // 纯前端节能策略诊断。
 import './style.css'                 // 看板在电脑和手机上共用同一套布局。
 
@@ -840,7 +841,10 @@ if (ctrlEls.applyBtn) {
   })
   refreshControlState()
   setInterval(refreshControlState, 3_000)
-  if (ecsSite || ctrlState.apiBase) startOfflineEvents(ctrlState.apiBase)
+  if (ecsSite || ctrlState.apiBase) {
+    startOfflineEvents(ctrlState.apiBase)
+    startUploadedDiagnostics(ctrlState.apiBase)
+  }
 }
 
 // --- 控制台 UI 交互增强：链路弹窗、日志切换、硬件快捷按钮、SVG 趋势图 ---
