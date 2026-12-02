@@ -10,7 +10,8 @@ export function describeReport(report) {
     const reason = step.reason === 'BOOT' ? '启动' : '重连'
     return `${reason} · ${milestones[step.event]} · +${(step.dt_ms / 1_000).toFixed(3)} 秒`
   })
-  return [counts, `配置版本 ${report.config_version || '默认'}`,
+  const seen = report.config_seen_version > report.config_version ? ` · 最近尝试版本 ${report.config_seen_version}` : ''
+  return [counts, `当前配置版本 ${report.config_version || '默认'}${seen}`,
     ...boots.map(boot => `启动记录 · ${boot}`), ...steps]
 }
 

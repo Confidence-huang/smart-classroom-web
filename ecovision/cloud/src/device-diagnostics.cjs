@@ -38,7 +38,8 @@ function deviceDiagnostics(config, matchesSecret) {
       return Boolean(entry && matchesSecret(authorization ?? '', `Bearer ${entry.token}`));
     },
     accept(id, report, now = Date.now()) {
-      if (!validReport(report) || id !== report.device_id) throw Error('INVALID_DIAG_REPORT');
+      if (!validReport(report) || id !== report.device_id ||
+          (report.config_seen_version ?? report.config_version) < report.config_version) throw Error('INVALID_DIAG_REPORT');
       if (now - (lastAccepted.get(id) ?? -Infinity) < 2_000) throw Error('DIAG_RATE_LIMIT');
       const observed = history.get(id)?.boots ?? [];
       const received_at = new Date(now).toISOString();
@@ -49,7 +50,7 @@ function deviceDiagnostics(config, matchesSecret) {
       lastAccepted.set(id, now);
       const next = credentials.get(id).configuration;
       // Return the previous values under a new version to perform a deliberate remote rollback.
-      return next?.version > report.config_version ? {
+      return next?.version > (report.config_seen_version ?? report.config_version) ? {
         version: next.version, log_level: next.log_level, diag_interval_s: next.diag_interval_s,
       } : null;
     },

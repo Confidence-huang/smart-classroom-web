@@ -18,7 +18,7 @@ test('device diagnostics work with the MQTT broker offline', async t => {
   const app = await startServer({
     port: 0, runtime: path.join(dir, 'runtime'), viewer_user: 'operator', viewer_password: password,
     mqtt: { url: 'mqtts://127.0.0.1:1', ca, devices: ['unit1', 'unit2'] },
-    device_diagnostics: { unit1: { token, configuration }, unit2: { token: other } },
+    device_diagnostics: { unit1: { token, configuration }, unit2: { token: other, configuration } },
   });
   t.after(async () => { await app.stop(); fs.rmSync(dir, { recursive: true }); });
   const base = `http://127.0.0.1:${app.port}`;
@@ -36,6 +36,7 @@ test('device diagnostics work with the MQTT broker offline', async t => {
   assert.equal((await submit(report, { 'X-Device-ID': 'unit2' })).status, 401);
   assert.equal((await submit({ ...report, device_id: 'unit2' })).status, 400);
   assert.equal((await submit({ ...report, password: 'unexpected' })).status, 400);
+  assert.equal((await submit({ ...report, config_version: 3, config_seen_version: 2 })).status, 400);
   assert.equal((await submit({ blob: 'a'.repeat(2_100) })).status, 413);
   const response = await submit(report);
   assert.equal(response.status, 200);
@@ -51,7 +52,7 @@ test('device diagnostics work with the MQTT broker offline', async t => {
   assert.equal(reports[0].boots.length, 1);
   assert.deepEqual(reports[0].timeline, report.timeline);
   assert.equal(JSON.stringify(reports).includes(token), false);
-  const current = await submit({ ...report, device_id: 'unit2', config_version: 3 }, {
+  const current = await submit({ ...report, device_id: 'unit2', config_version: 0, config_seen_version: 3 }, {
     'X-Device-ID': 'unit2', Authorization: `Bearer ${other}`,
   });
   assert.equal(current.status, 204);

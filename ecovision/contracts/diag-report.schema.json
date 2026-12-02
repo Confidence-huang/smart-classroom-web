@@ -11,6 +11,7 @@
     "uptime_ms": { "$ref": "#/$defs/counter" },
     "reset": { "enum": ["POWER", "PIN", "SOFTWARE", "WATCHDOG", "LOW_POWER", "UNKNOWN"] },
     "config_version": { "$ref": "#/$defs/counter" },
+    "config_seen_version": { "$ref": "#/$defs/counter" },
     "sensor_errors": {
       "type": "object", "additionalProperties": false, "required": ["aht20", "vision"],
       "properties": { "aht20": { "$ref": "#/$defs/counter" }, "vision": { "$ref": "#/$defs/counter" } }
