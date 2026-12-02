@@ -28,7 +28,7 @@ test('TLS MQTT telemetry, independent identity ACL, Node-RED HTTP/socket authent
   const broker=await testBroker({key:cert.private,cert:cert.cert,retained:[{
     cmd:'publish',topic:historicalTopic,payload:historicalMarker,qos:1,retain:true
   }],identities:{
-    cloud:{role:'cloud',devices:['sim001','sim002'],password:cloudPassword},
+    cloud:{role:'cloud',devices:['sim001','sim002'],password:cloudPassword,events_wildcard:true},
     sim001:{role:'device',devices:['sim001'],password:devicePassword},
     sim002:{role:'device',devices:['sim002'],password:samplePassword}}});
   cleanups.push(()=>broker.close());
@@ -46,6 +46,7 @@ test('TLS MQTT telemetry, independent identity ACL, Node-RED HTTP/socket authent
   await until(()=>app.bridge.cloud.view().devices[0].telemetry.mode==='REMOTE');
   const url=`http://127.0.0.1:${app.port}`;
   assert.equal((await fetch(url+'/api/state')).status,401);
+  assert.equal((await fetch(url+'/api/events')).status,401);
   assert.equal((await fetch(url+'/dashboard/devices')).status,401);
   const headers={Authorization:'Basic '+Buffer.from(config.viewer_user+':'+config.viewer_password).toString('base64')};
   assert.equal((await fetch(url+'/dashboard/devices',{headers})).status,200);
@@ -119,6 +120,19 @@ test('TLS MQTT telemetry, independent identity ACL, Node-RED HTTP/socket authent
   await until(()=>app.bridge.cloud.view().devices[1].ac_control_available);
   const acState=await (await fetch(url+'/api/state',{headers})).json();
   assert.equal(acState.devices[1].telemetry.device_moved,true);
+  const offline = { v:'1.0.0',device_id:'sim002',boot_id:acTelemetry.boot_id,seq:1,kind:'B1_LOCK',
+    uptime_ms:400,time_valid:false,ts_utc:null,dropped_total:0 };
+  await acDevice.publishAsync('ecovision/sim002/events',JSON.stringify(offline),{qos:1});
+  await acDevice.publishAsync('ecovision/sim002/events',JSON.stringify(offline),{qos:1});
+  await until(()=>app.bridge.cloud.eventsView().length===1);
+  const eventResponse = await fetch(url+'/api/events',{headers});
+  assert.equal(eventResponse.status,200);
+  assert.equal(eventResponse.headers.get('cache-control'),'no-store');
+  const {events:backfill} = await eventResponse.json();
+  assert.equal(backfill.length,1);
+  assert.equal(backfill[0].kind,'B1_LOCK');
+  assert.equal(backfill[0].uptime_ms,400);
+  assert.equal(backfill[0].source,'offline_backfill');
   assert.equal(acState.devices[1].telemetry.imu_valid,true);
   assert.equal(acState.devices[1].telemetry.tts_muted,true);
   let remoteAc;

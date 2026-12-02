@@ -4,7 +4,8 @@ const { randomUUID } = require('node:crypto');
 const policy = require('../../contracts/policy.json');
 const ajv = new Ajv({ strict: true });
 // The schemas supply both the wire validators and the dashboard level range.
-const schemas = Object.fromEntries(['telemetry', 'ack', 'status', 'command'].map(k => [k, require(`../../contracts/${k}.schema.json`)]));
+const schemas = Object.fromEntries(['telemetry', 'ack', 'status', 'command', 'events'].map(k => [k, require(`../../contracts/${k}.schema.json`)]));
+const offlineHistoryLimit = 100;
 const fanLevelSchemas = Object.fromEntries(['telemetry', 'ack', 'command'].map(k => [k, require(`../../contracts/${k}.v1.1.schema.json`)]));
 // v1.2 advertises the dedicated IR demonstration action; v1.3 adds AC state telemetry and COOL/HEAT mode.
 const acVersion = '1.2.0';
@@ -34,6 +35,12 @@ function validate(kind, raw) {
   if (kind === 'ack' && (['APPLIED', 'AC_ACCEPTED'].includes(p.status) !== (p.reason === 'OK') ||
       (p.status === 'AC_UNKNOWN') !== (p.reason === 'AC_UNCONFIRMED'))) throw Error('ACK_REASON');
   if (kind === 'status' && ((p.state === 'online') !== (p.reason === 'connected'))) throw Error('STATUS_REASON');
+  if (kind === 'events') {
+    const sensor = p.kind === 'SENSOR_FAULT' || p.kind === 'SENSOR_RECOVER';
+    const output = p.kind === 'LOCAL_OUTPUT_CHANGE';
+    if (p.time_valid !== (p.ts_utc !== null) || sensor !== Object.hasOwn(p, 'sensor') ||
+        output !== Object.hasOwn(p, 'fan_level') || output !== Object.hasOwn(p, 'led_out')) throw Error('EVENT_FIELDS');
+  }
   if (kind === 'command' && !isAcVersion(p.v)) {
     if (p.mode === 'AUTO' ? p.fan_out !== null || p.led_out !== null || p.hold_s !== 0 : p.fan_out === null || p.led_out === null || p.hold_s < 30) throw Error('PARAMETERS');
   }
@@ -44,6 +51,7 @@ class Cloud {
     if (!devices?.length || devices.some(d => !/^[a-z0-9][a-z0-9_-]{0,31}$/.test(d))) throw Error('DEVICES');
     this.devices = new Map(devices.map(id => [id, { device_id: id, simulated: simulated.includes(id), retired: new Set(), telemetry: null, status: null, seen: null }]));
     this.now = now; this.utc = utc; this.log = log; this.commands = []; this.connected = false;
+    this.offlineEvents = new Map(); // Bounded insertion order and QoS 1 identity deduplication.
   }
   event(type, detail) { this.log({ observed_at: new Date().toISOString(), type, ...detail }); }
   setConnected(value) {
@@ -54,10 +62,18 @@ class Cloud {
   }
   ingest(topic, raw, retain = false) {
     try {
-      const m = /^ecovision\/([^/]+)\/(telemetry|ack|status)$/.exec(topic);
+      const m = /^ecovision\/([^/]+)\/(telemetry|ack|status|events)$/.exec(topic);
       if (!m || !this.devices.has(m[1])) throw Error('TOPIC');
       const [, id, kind] = m, p = validate(kind, raw), d = this.devices.get(id);
       if (p.device_id !== id || (retain && kind !== 'status')) throw Error('IDENTITY_OR_RETAIN');
+      if (kind === 'events') {
+        const key = `${id}/${p.boot_id}/${p.seq}`;
+        if (this.offlineEvents.has(key)) return true; // MQTT may retry the same head.
+        this.offlineEvents.set(key, { ...p, received_at: new Date().toISOString(),
+          source: 'offline_backfill', simulated: d.simulated });
+        if (this.offlineEvents.size > offlineHistoryLimit) this.offlineEvents.delete(this.offlineEvents.keys().next().value);
+        return true; // A historical record cannot refresh live telemetry or unlock control.
+      }
       if (kind === 'ack') {
         const record = this.commands.find(r => r.command.cmd_id === p.cmd_id && r.command.device_id === id && r.command.boot_id === p.boot_id);
         if (!record) throw Error('UNRELATED_ACK');
@@ -98,6 +114,11 @@ class Cloud {
       this.event(kind, { device_id: id, simulated: d.simulated, payload: p });
       return true;
     } catch (e) { this.event('dropped', { topic, reason: e.message }); return false; }
+  }
+  eventsView() {
+    // Trusted event times take precedence. Uptime-only rows keep their reverse FIFO arrival order.
+    return [...this.offlineEvents.values()].reverse().sort((a,b) =>
+      Number(b.time_valid) - Number(a.time_valid) || (b.ts_utc ?? 0) - (a.ts_utc ?? 0));
   }
   deviceView(d) {
     const age = d.seen === null ? null : Math.max(0, this.now() - d.seen);

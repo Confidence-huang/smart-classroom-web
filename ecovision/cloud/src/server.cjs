@@ -177,6 +177,10 @@ async function startServer(config) {
         sendJson(res, 200, { ...view, public_control: isPublicControlEnabled(config) });
         return;
       }
+      if (req.method === 'GET' && reqPath === '/api/events') {
+        sendJson(res, 200, { events: bridge.cloud.eventsView() });
+        return;
+      }
       if (req.method === 'POST' && reqPath === '/api/control') {
         try {
           const body = await readJsonBody(req);

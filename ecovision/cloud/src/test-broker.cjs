@@ -15,13 +15,14 @@ async function testBroker({ key, cert, identities, port = 0, retained = [] }) {
   function permitted(client, topic, write) {
     if (!client) return false;
     const i = client.ecoIdentity;
-    const m = /^ecovision\/([^/]+)\/(telemetry|ack|status|cmd)$/.exec(topic);
+    if (topic === 'ecovision/+/events') return !write && i?.role === 'cloud' && i.events_wildcard === true;
+    const m = /^ecovision\/([^/]+)\/(telemetry|ack|status|cmd|events)$/.exec(topic);
     return !!(m && i?.devices.includes(m[1]) && (i.role === 'cloud' ? (write ? m[2] === 'cmd' : m[2] !== 'cmd') : (write ? m[2] !== 'cmd' : m[2] === 'cmd')));
   }
   broker.authorizePublish = (client, packet, cb) => {
     // EC200U's serial notification omits retain; reject retained commands at the broker.
-    const retainedCommand = packet.retain && packet.topic.endsWith('/cmd');
-    cb(!retainedCommand && permitted(client, packet.topic, true) ? null : Error('ACL_DENIED'));
+    const forbiddenRetain = packet.retain && /\/(cmd|events)$/.test(packet.topic);
+    cb(!forbiddenRetain && permitted(client, packet.topic, true) ? null : Error('ACL_DENIED'));
   };
   broker.authorizeSubscribe = (client, sub, cb) => cb(null, permitted(client, sub.topic, false) ? sub : null);
   const server = tls.createServer({ key, cert, minVersion: 'TLSv1.2' }, broker.handle);

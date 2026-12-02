@@ -24,4 +24,10 @@ npm run demo --prefix ecovision/cloud
 
 正式联调需使用能授权设备订阅自身 `cmd`、发布自身 `ack` 的 Broker，允许控制账号仅向授权设备发布非保留命令，并确认命令主题无历史保留消息。公开 GitHub Pages 看板独立部署。给网页站构建配置设置 VITE_CONTROL_DASHBOARD_URL 为正式 HTTPS 操作台地址，例如 https://control.example.invalid/dashboard/devices 。此值是公开链接。
 
+## 断网事件补报
+
+部署新版控制服务时，为每台设备增加其自身 `ecovision/<device>/events` 的非保留发布权限，为云端接收账号增加这些主题的订阅权限。云端优先尝试 `ecovision/+/events`，Broker 拒绝通配时使用已配置的具体设备主题。先验证 Broker 授权，再烧录会主动补报的设备候选。
+
+控制服务的 `GET /api/events` 复用操作台访问条件，返回内存中最近收到的 100 条去重历史。服务进程重启后开始新的缓存。设备时间有效时按事件原始 UTC 排序，无有效 UTC 时保留设备运行时间及云端接收时间。历史补报独立于实时遥测与控制回执。
+
 更新 `dashboard.vue` 后，执行 `node ecovision/cloud/scripts/build-flow.cjs`，生成对应的 Node-RED 流程。CI 复核生成一致性，并跑状态与本机 TLS/MQTT、认证和控制结果测试。

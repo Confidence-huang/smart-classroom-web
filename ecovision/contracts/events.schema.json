@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ecovision:1.0.0:events",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "v",
+    "device_id",
+    "boot_id",
+    "seq",
+    "kind",
+    "uptime_ms",
+    "time_valid",
+    "ts_utc",
+    "dropped_total"
+  ],
+  "properties": {
+    "v": {
+      "const": "1.0.0"
+    },
+    "device_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$"
+    },
+    "boot_id": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{8,32}$"
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4294967295
+    },
+    "kind": {
+      "enum": [
+        "B1_LOCK",
+        "B1_UNLOCK",
+        "SENSOR_FAULT",
+        "SENSOR_RECOVER",
+        "LOCAL_OUTPUT_CHANGE"
+      ]
+    },
+    "uptime_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "time_valid": {
+      "type": "boolean"
+    },
+    "ts_utc": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 1,
+      "maximum": 4294967295
+    },
+    "dropped_total": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "sensor": {
+      "enum": [
+        "AHT20",
+        "K230"
+      ]
+    },
+    "fan_level": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 5
+    },
+    "led_out": {
+      "enum": [
+        0,
+        1
+      ]
+    }
+  }
+}

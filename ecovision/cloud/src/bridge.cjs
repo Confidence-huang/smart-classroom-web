@@ -17,6 +17,15 @@ class Bridge {
       client.subscribe(c.devices.flatMap(id => ['telemetry', 'ack', 'status'].map(k => `ecovision/${id}/${k}`)), { qos: 1 }, (err, granted) => {
         if (err || granted.some(g => g.qos === 128)) { this.cloud.event('subscription_error', {}); client.end(true); return; }
         this.attempt = 0; this.cloud.setConnected(true);
+        // Older installations may allow only exact device ACLs. Event failure must not take control offline.
+        client.subscribe('ecovision/+/events', { qos: 1 }, (eventError, topics) => {
+          if (!eventError && topics?.length && topics.every(topic => topic.qos === 1)) return;
+          client.subscribe(c.devices.map(id => `ecovision/${id}/events`), { qos: 1 }, (fallbackError, grants) => {
+            if (fallbackError || !grants?.length || grants.some(topic => topic.qos !== 1)) {
+              this.cloud.event('event_subscription_error', {});
+            }
+          });
+        });
       });
     });
     client.on('message', (topic, payload, packet) => this.cloud.ingest(topic, payload, packet.retain));

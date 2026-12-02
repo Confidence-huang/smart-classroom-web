@@ -16,6 +16,29 @@ function setup({ clockOffset = 0 } = {}) {
   return { c, events, send, telemetry, command, advance: ms => { now += ms; } };
 }
 test('cloud state implementation exists', () => assert.equal(typeof Cloud, 'function'));
+test('offline events retain original time, dedup retries and never refresh control', () => {
+  const { c, send, telemetry, advance } = setup();
+  const first = { v:'1.0.0', device_id:'ev001', boot_id:telemetry.boot_id, seq:1, kind:'B1_LOCK',
+    uptime_ms:4500, time_valid:true, ts_utc:1000, dropped_total:0 };
+  advance(16000);
+  assert.equal(send('events',first),true);
+  assert.equal(send('events',first),true);
+  assert.equal(send('events',{...first,seq:2},true),false);
+  assert.equal(send('events',{...first,seq:2,device_id:'ev-other'}),false);
+  assert.equal(send('events',{...first,seq:2,time_valid:false}),false);
+  assert.equal(send('events',{...first,seq:2,kind:'SENSOR_RECOVER'}),false);
+  assert.equal(send('events',{...first,seq:2,kind:'LOCAL_OUTPUT_CHANGE',fan_level:6,led_out:0}),false);
+  assert.equal(send('events',{...first,seq:2,kind:'LOCAL_OUTPUT_CHANGE',fan_level:5,led_out:0}),true);
+  assert.equal(send('events',{...first,seq:3,kind:'SENSOR_RECOVER',sensor:'AHT20',ts_utc:null,time_valid:false}),true);
+  assert.equal(send('events',{...first,seq:4,ts_utc:999}),true);
+  assert.deepEqual(c.eventsView().map(e=>e.seq),[2,1,4,3]);
+  assert.equal(c.eventsView()[0].source,'offline_backfill');
+  assert.equal(c.view().devices[0].connection,'STALE');
+  for(let seq=5;seq<=105;seq++) assert.equal(send('events',{...first,seq,ts_utc:2000+seq}),true);
+  assert.equal(c.eventsView().length,100);
+  assert.equal(c.eventsView()[0].seq,105);
+  assert.equal(c.eventsView().at(-1).seq,6);
+});
 test('fresh telemetry enables control; duplicate does not refresh 15s deadline', () => {
   const { c, command, send, telemetry, advance } = setup();
   assert.equal(c.view().devices[0].can_control, true);
