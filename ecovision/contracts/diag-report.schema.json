@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ecovision:1.0.0:diag-report",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["v", "device_id", "boot_id", "uptime_ms", "reset", "sensor_errors", "timeline", "config_version"],
+  "properties": {
+    "v": { "const": "1.0.0" },
+    "device_id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$" },
+    "boot_id": { "type": "string", "pattern": "^[a-f0-9]{8,32}$" },
+    "uptime_ms": { "$ref": "#/$defs/counter" },
+    "reset": { "enum": ["POWER", "PIN", "SOFTWARE", "WATCHDOG", "LOW_POWER", "UNKNOWN"] },
+    "config_version": { "$ref": "#/$defs/counter" },
+    "sensor_errors": {
+      "type": "object", "additionalProperties": false, "required": ["aht20", "vision"],
+      "properties": { "aht20": { "$ref": "#/$defs/counter" }, "vision": { "$ref": "#/$defs/counter" } }
+    },
+    "timeline": {
+      "type": "array", "maxItems": 8,
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["reason", "event", "dt_ms"],
+        "properties": {
+          "reason": { "enum": ["BOOT", "RECONNECT"] },
+          "event": { "enum": ["LTE_REG", "MQTT_CONN", "FIRST_PUBACK", "FIRST_CMD_APPLIED"] },
+          "dt_ms": { "$ref": "#/$defs/counter" }
+        }
+      }
+    }
+  },
+  "$defs": { "counter": { "type": "integer", "minimum": 0, "maximum": 4294967295 } }
+}

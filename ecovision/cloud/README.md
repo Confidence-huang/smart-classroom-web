@@ -30,4 +30,10 @@ npm run demo --prefix ecovision/cloud
 
 控制服务的 `GET /api/events` 复用操作台访问条件，返回内存中最近收到的 100 条去重历史。服务进程重启后开始新的缓存。设备时间有效时按事件原始 UTC 排序，无有效 UTC 时保留设备运行时间及云端接收时间。历史补报独立于实时遥测与控制回执。
 
+## 设备 HTTPS 诊断
+
+在服务端私有 `ECOVISION_CONFIG` 的 `device_diagnostics` 对象中，以 `mqtt.devices` 中的设备 ID 为键。每台设备配置独立 `token`（32–128 个 base64url 字符），可另设 `configuration`，例如 `{"version":1,"log_level":"normal","diag_interval_s":12}`。采样间隔支持 12–120 秒，日志级别支持 `normal`、`quiet`。更改后重启服务并增加版本号；远程撤回时也用递增版本号配上旧值。
+
+设备通过正式 HTTPS 反代提交 `POST /api/device/diag-report`，使用 `X-Device-ID`、`Authorization: Bearer …` 和 `Content-Type: application/json`。本机服务绑定 loopback。请求独立于 MQTT，令牌不得用在网页、Git 或日志中。成功接收返回 204，有更新的配置时返回 200 和三字段 JSON。`GET /api/diagnostics` 使用现有操作台的访问条件，返回每台设备最新报告与最近八个已观察的启动，缓存随服务进程重启清空。
+
 更新 `dashboard.vue` 后，执行 `node ecovision/cloud/scripts/build-flow.cjs`，生成对应的 Node-RED 流程。CI 复核生成一致性，并跑状态与本机 TLS/MQTT、认证和控制结果测试。

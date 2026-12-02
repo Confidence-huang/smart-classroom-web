@@ -4,6 +4,7 @@ const path = require('node:path');
 const { createHash, timingSafeEqual } = require('node:crypto');
 const RED = require('node-red');
 const { Bridge } = require('./bridge.cjs');
+const { deviceDiagnostics } = require('./device-diagnostics.cjs');
 const root = path.resolve(__dirname, '..');
 function matchesSecret(received, expected) {
   const digest = value => createHash('sha256').update(value).digest();
@@ -106,8 +107,32 @@ function tryServeStatic(req, res, staticDir) {
 }
 
 function sendJson(res, status, body) {
-  res.writeHead(status, {'Content-Type':'application/json', 'Cache-Control':'no-store'});
-  res.end(JSON.stringify(body));
+  const bytes = Buffer.from(JSON.stringify(body));
+  res.writeHead(status, {'Content-Type':'application/json', 'Cache-Control':'no-store', 'Content-Length':bytes.length});
+  res.end(bytes);
+}
+
+async function acceptDeviceReport(req, res, diagnostics) {
+  const id = req.headers['x-device-id'];
+  if (!diagnostics.enabled) return sendJson(res, 404, { error: 'NOT_FOUND' });
+  if (!diagnostics.authenticate(id, req.headers.authorization)) return sendJson(res, 401, { error: 'AUTH_REQUIRED' });
+  if (req.method !== 'POST') {
+    res.setHeader('Allow', 'POST');
+    return sendJson(res, 405, { error: 'METHOD_NOT_ALLOWED' });
+  }
+  if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] ?? '')) {
+    return sendJson(res, 415, { error: 'JSON_REQUIRED' });
+  }
+  if (Number(req.headers['content-length']) > 2048) return sendJson(res, 413, { error: 'PAYLOAD_TOO_LARGE' });
+  try {
+    const report = await readJsonBody(req, 2048);
+    const configuration = diagnostics.accept(id, report);
+    if (configuration) return sendJson(res, 200, configuration);
+    res.writeHead(204, { 'Cache-Control': 'no-store' });
+    res.end();
+  } catch (error) {
+    if (!res.destroyed) sendJson(res, error.message === 'DIAG_RATE_LIMIT' ? 429 : 400, { error: error.message === 'DIAG_RATE_LIMIT' ? error.message : 'INVALID_DIAG_REPORT' });
+  }
 }
 
 function handleMonitor(req, res, cloud, config) {
@@ -147,6 +172,7 @@ async function startServer(config) {
   if (config.monitor && (!/^[A-Za-z0-9_-]{32,128}$/.test(config.monitor.token || '') ||
       config.monitor.token === config.viewer_password || config.monitor.token === config.mqtt.password ||
       !config.mqtt.devices.includes(config.monitor.device_id))) throw Error('INVALID_MONITOR_CONFIG');
+  const diagnostics = deviceDiagnostics(config, matchesSecret);
   const runtime = path.resolve(config.runtime || path.join(root, '.runtime/node-red'));
   fs.mkdirSync(runtime, { recursive:true });
   const logDir = path.join(runtime, 'events'); fs.mkdirSync(logDir, { recursive:true });
@@ -167,10 +193,12 @@ async function startServer(config) {
     res.writeHead(401, {'WWW-Authenticate':'Basic realm="EcoVision local"', 'Cache-Control':'no-store'}); res.end('Authentication required');
   };
   const server = http.createServer((req,res) => {
+    // Device ingress has its own identity check even when the viewer is public.
+    const reqPath = (req.url || '/').split('?', 1)[0];
+    if (reqPath === '/api/device/diag-report') return void acceptDeviceReport(req, res, diagnostics);
     if (handleMonitor(req, res, bridge.cloud, config)) return;
     auth(req,res,async () => {
       res.setHeader('Cache-Control','no-store');
-      const reqPath = (req.url || '/').split('?', 1)[0];
       if (tryProxyPublicApi(req, res, publicApiOrigin)) return;
       if (req.method === 'GET' && reqPath === '/api/state') {
         const view = bridge.cloud.view();
@@ -179,6 +207,10 @@ async function startServer(config) {
       }
       if (req.method === 'GET' && reqPath === '/api/events') {
         sendJson(res, 200, { events: bridge.cloud.eventsView() });
+        return;
+      }
+      if (req.method === 'GET' && reqPath === '/api/diagnostics' && diagnostics.enabled) {
+        sendJson(res, 200, { reports: diagnostics.view() });
         return;
       }
       if (req.method === 'POST' && reqPath === '/api/control') {
