@@ -86,8 +86,12 @@ function showMessage(topic, label, payload) {
   elements['latest-message-time'].textContent = `本机接收 ${time.textContent}`
 }
 
+function adcU16ToPct(raw) {
+  return Math.max(0, Math.min(100, Math.round((raw * 100) / 65535)))
+}
+
 function formatLightReading(row) {
-  if (Number.isInteger(row.light_raw_u16)) return `${row.light_raw_u16} ADC`
+  if (Number.isInteger(row.light_raw_u16)) return `${adcU16ToPct(row.light_raw_u16)}%`
   if (typeof row.light_lux === 'number' && Number.isFinite(row.light_lux)) return `${row.light_lux} lx`
   return '—'
 }
@@ -102,9 +106,9 @@ function showTelemetry(data, receivedAt = new Date().toISOString()) {
   }
   const hasOnboardAdc = Number.isInteger(data.light_raw_u16)
   const useLuxFallback = !hasOnboardAdc && typeof data.light_lux === 'number' && Number.isFinite(data.light_lux)
-  if (hasOnboardAdc) elements['light-lux'].textContent = String(data.light_raw_u16)
+  if (hasOnboardAdc) elements['light-lux'].textContent = String(adcU16ToPct(data.light_raw_u16))
   else if (!useLuxFallback) elements['light-lux'].textContent = '—'
-  elements['light-unit'].textContent = useLuxFallback ? 'lx' : 'ADC'
+  elements['light-unit'].textContent = useLuxFallback ? 'lx' : '%'
   if (elements['light-badge']) elements['light-badge'].textContent = useLuxFallback ? 'BH1750' : '板载光敏'
   state.lastTelemetry = capturedAt // 只有有效、较新的样本才能推进时间。
   showDeviceStatus(data, data.captured_at) // Pages 和手动 MQTT 连接使用公开遥测。
@@ -113,7 +117,7 @@ function showTelemetry(data, receivedAt = new Date().toISOString()) {
   elements['people-source'].textContent = state.simulated ? simulatedSource : data.people_count == null ? 'K230 尚未接入' : '来自 K230，经 STM32 上报'
   elements['temperature-source'].textContent = state.simulated ? simulatedSource : '板载 AHT20 实测'
   elements['humidity-source'].textContent = state.simulated ? simulatedSource : '板载 AHT20 实测'
-  elements['light-source'].textContent = state.simulated ? simulatedSource : useLuxFallback ? '外接 BH1750 实测' : 'EC200U 扩展板光敏电阻 (GL5528)'
+  elements['light-source'].textContent = state.simulated ? simulatedSource : useLuxFallback ? '外接 BH1750 实测' : 'EC200U 扩展板光敏电阻 (相对亮度)'
   updateAirCard(data)
   elements['last-updated'].textContent = `${state.simulated ? '模拟 · ' : ''}接收 ${new Date(receivedAt).toLocaleTimeString('zh-CN', { hour12: false })}`
   showFreshness()
@@ -922,8 +926,8 @@ const trendMeta = {
   humidity: { label: '湿度', unit: '%', extract: r => (r.humidity_pct == null ? null : Number(r.humidity_pct)) },
   light: {
     label: '光照',
-    unit: 'ADC',
-    extract: r => (Number.isInteger(r.light_raw_u16) ? Number(r.light_raw_u16) : (r.light_lux == null ? null : Number(r.light_lux))),
+    unit: '%',
+    extract: r => (Number.isInteger(r.light_raw_u16) ? adcU16ToPct(r.light_raw_u16) : (r.light_lux == null ? null : Number(r.light_lux))),
   },
   people: { label: '人数', unit: '人', extract: r => (r.people_count == null ? null : Number(r.people_count)) },
 }
@@ -956,8 +960,8 @@ function renderTrendChart() {
   if (trendState.metric === 'people') {
     minVal = 0
     maxVal = Math.max(5, Math.ceil(rawMax * 1.25))
-  } else if (rawMax - rawMin < (trendState.metric === 'light' ? 20 : 1)) {
-    const pad = trendState.metric === 'light' ? Math.max(15, rawMax * 0.15) : 0.8
+  } else if (rawMax - rawMin < (trendState.metric === 'light' ? 5 : 1)) {
+    const pad = trendState.metric === 'light' ? 5 : 0.8
     const center = (rawMin + rawMax) / 2
     minVal = trendState.metric === 'temp' ? center - pad : Math.max(0, center - pad)
     maxVal = center + pad
