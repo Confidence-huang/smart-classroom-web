@@ -32,21 +32,55 @@ function authorized(req, config) {
   return matchesSecret(received, `${config.viewer_user}:${config.viewer_password}`);
 }
 
+const publicApiProxyAgent = new http.Agent({ keepAlive: false });
+const HOP_BY_HOP_HEADERS = ['connection', 'keep-alive', 'proxy-connection', 'te', 'trailer', 'upgrade'];
+
 function tryProxyPublicApi(req, res, targetBase) {
   if (!targetBase) return false;
   const reqPath = (req.url || '/').split('?', 1)[0];
   if (reqPath !== '/api/telemetry' && reqPath !== '/api/agent' && !reqPath.startsWith('/api/agent/')) return false;
   const target = new URL(req.url || '/', targetBase);
   const headers = { ...req.headers, host: target.host };
-  delete headers['content-length'];
-  const proxyReq = http.request(target, { method: req.method, headers }, proxyRes => {
+  for (const name of HOP_BY_HOP_HEADERS) delete headers[name];
+  if (headers['transfer-encoding']) delete headers['content-length'];
+
+  let timedOut = false;
+  let clientClosed = false;
+  const proxyTimeoutMs = reqPath.startsWith('/api/agent') ? 90_000 : 10_000;
+  const proxyReq = http.request(target, { method: req.method, headers, agent: publicApiProxyAgent }, proxyRes => {
     const resHeaders = { ...proxyRes.headers };
     delete resHeaders['access-control-allow-origin'];
+    for (const name of HOP_BY_HOP_HEADERS) delete resHeaders[name];
     res.writeHead(proxyRes.statusCode || 502, resHeaders);
+    proxyRes.on('error', err => {
+      console.error(`[proxy] ${req.method} ${reqPath} upstream stream error: ${err?.code || err?.message || 'unknown'}`);
+      if (!res.writableEnded) res.destroy();
+    });
     proxyRes.pipe(res);
   });
-  proxyReq.on('error', () => {
-    if (!res.headersSent) sendJson(res, 502, { error: 'PUBLIC_API_UNAVAILABLE' });
+  proxyReq.setTimeout(proxyTimeoutMs, () => {
+    timedOut = true;
+    proxyReq.destroy(Object.assign(new Error('PUBLIC_API_TIMEOUT'), { code: 'ETIMEDOUT' }));
+  });
+  proxyReq.on('error', err => {
+    if (clientClosed) return;
+    console.error(`[proxy] ${req.method} ${reqPath} failed: ${err?.code || err?.message || 'unknown'}`);
+    if (!res.headersSent) {
+      if (timedOut) sendJson(res, 504, { error: 'PUBLIC_API_TIMEOUT', message: '本地助手或历史服务响应超时，请稍后重试。' });
+      else sendJson(res, 502, { error: 'PUBLIC_API_UNAVAILABLE', message: '本地助手或历史服务暂不可达，请稍后重试。' });
+    } else if (!res.writableEnded) {
+      res.destroy();
+    }
+  });
+  res.on('close', () => {
+    if (!res.writableFinished) {
+      clientClosed = true;
+      proxyReq.destroy();
+    }
+  });
+  req.on('error', () => {
+    clientClosed = true;
+    proxyReq.destroy();
   });
   req.pipe(proxyReq);
   return true;

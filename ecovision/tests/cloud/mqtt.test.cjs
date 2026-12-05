@@ -288,9 +288,17 @@ test('allow_public_control enables passwordless same-origin /api/state, /api/con
       body: JSON.stringify({ device_id: 'sim001', intent: { mode: 'AUTO' } }),
     });
     assert.equal(badCtrl.status, 409);
+
+    // When the upstream public API is down, the proxy must return 502 with an actionable message.
+    await new Promise(resolve => mockPublic.close(resolve));
+    const downRes = await ask(base, 'https://smartroom.careerpathdesk.com');
+    assert.equal(downRes.status, 502);
+    const downJson = await downRes.json();
+    assert.equal(downJson.error, 'PUBLIC_API_UNAVAILABLE');
+    assert.ok(typeof downJson.message === 'string' && downJson.message.length > 0);
   } finally {
     await srv.stop();
-    await new Promise(resolve => mockPublic.close(resolve));
+    if (mockPublic.listening) await new Promise(resolve => mockPublic.close(resolve));
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
