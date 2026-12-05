@@ -1537,6 +1537,28 @@ body.is-gated .ambient-canvas .ambient-orb {
   margin-top: 0;
 }
 
+.anda-retry-btn {
+  margin-top: 10px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: var(--ink-2);
+  border-radius: 8px;
+  padding: 5px 12px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.anda-retry-btn:hover:not(:disabled) {
+  border-color: var(--eco-primary);
+  color: var(--eco-primary);
+}
+
+.anda-retry-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
 .anda-evidence-box {
   margin-top: 14px;
   padding-top: 12px;

@@ -39,7 +39,7 @@ const readings = {                            // 约定草案；队长确认数�
   humidity_pct: 'humidity-pct',                // 相对湿度，单位百分比。
   light_lux: 'light-lux',                      // 环境照度，单位 lx。
 }
-const state = { client: null, telemetryTopic: '', lastTelemetry: 0, simulated: false, historyAPI: '', historyConnected: false, messages: 0, agentEnabled: false, agentBusy: false, agentModel: '' } // 仅在当前页面内存中保留连接和显示状态。
+const state = { client: null, telemetryTopic: '', lastTelemetry: 0, simulated: false, historyAPI: '', historyConnected: false, messages: 0, agentEnabled: false, agentBusy: false, agentModel: '', lastAgentStatusCheckAt: 0 } // 仅在当前页面内存中保留连接和显示状态。
 const { update: showDeviceStatus, refreshMovement } = deviceStatus({
   card: document.getElementById('movement-card'),
   pill: document.getElementById('movement-pill'),
@@ -237,6 +237,9 @@ async function refreshHistory() {
       }
     }
     showFreshness()
+    if (!state.agentEnabled && !state.agentBusy && Date.now() - state.lastAgentStatusCheckAt >= 15_000) {
+      refreshAgentStatus()
+    }
   } catch (error) {
     state.historyConnected = false
     if (ecsSite) showConnection('接收服务不可达', '无法读取 ECS 历史 API。', 'error')
@@ -350,6 +353,9 @@ function openAgentDrawer() {
   elements['anda-agent-drawer'].hidden = false
   elements['anda-agent-drawer'].setAttribute('aria-hidden', 'false')
   switchView('chat')
+  if (!state.agentEnabled && !state.agentBusy && state.historyAPI) {
+    refreshAgentStatus()
+  }
 }
 
 function closeAgentDrawer() {
@@ -381,6 +387,7 @@ function setAgentFormDisabled(disabled) {
 }
 
 async function refreshAgentStatus() {
+  state.lastAgentStatusCheckAt = Date.now()
   if (!state.historyAPI) {
     state.agentEnabled = false
     updateAgentBadge('需历史 API', 'idle')
@@ -437,13 +444,26 @@ function appendAiLoading() {
   elements['anda-messages-list'].append(msgEl)
   scrollChatToBottom()
   return {
-    update(payload, isError = false) {
+    update(payload, isError = false, onRetry = null) {
       card.replaceChildren()
       if (isError) {
         const errP = document.createElement('p')
         errP.textContent = payload.message || '请求失败，请稍后重试。'
         errP.style.color = '#ae4e48'
         card.append(errP)
+        if (typeof onRetry === 'function') {
+          const retryBtn = document.createElement('button')
+          retryBtn.type = 'button'
+          retryBtn.className = 'anda-retry-btn'
+          retryBtn.textContent = '重新发送'
+          retryBtn.addEventListener('click', () => {
+            if (state.agentBusy) return
+            retryBtn.disabled = true
+            onRetry()
+          })
+          card.append(retryBtn)
+        }
+        scrollChatToBottom()
         return
       }
 
@@ -555,16 +575,23 @@ async function askAgentQuestion({ question = '', preset = '', label = '' }) {
   const userText = label || clean
   appendUserMessage(userText)
   const pending = appendAiLoading()
+  const retry = () => askAgentQuestion({ question: clean, preset, label })
+  const controller = new AbortController()
+  const timeoutId = setTimeout(() => controller.abort(), 80_000)
 
   try {
     const response = await fetch(`${state.historyAPI}/api/agent`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(preset ? { preset } : { question: clean }),
+      signal: controller.signal,
     })
     const payload = await response.json().catch(() => ({}))
     if (!response.ok) {
-      pending.update({ message: payload.message || `请求失败（HTTP ${response.status}）` }, true)
+      const fallbackMsg = response.status === 502 || response.status === 504
+        ? `网关或上游服务暂不可达（HTTP ${response.status}），请稍后重试。`
+        : `请求失败（HTTP ${response.status}）`
+      pending.update({ message: payload.message || fallbackMsg }, true, response.status === 400 ? null : retry)
       updateAgentBadge(response.status === 429 ? '已限流' : '调用异常', response.status === 429 ? 'warn' : 'error')
       return
     }
@@ -572,9 +599,13 @@ async function askAgentQuestion({ question = '', preset = '', label = '' }) {
     updateAgentBadge(`就绪 · ${state.agentModel}`, 'live')
     if (!preset) elements['anda-agent-input'].value = ''
   } catch (error) {
-    pending.update({ message: `网络异常：${error.message}` }, true)
-    updateAgentBadge('网络异常', 'error')
+    const msg = error?.name === 'AbortError'
+      ? '请求超时（超过 80 秒），请稍后重试。'
+      : `网络异常：${error.message}`
+    pending.update({ message: msg }, true, retry)
+    updateAgentBadge(error?.name === 'AbortError' ? '请求超时' : '网络异常', 'error')
   } finally {
+    clearTimeout(timeoutId)
     state.agentBusy = false
     setAgentFormDisabled(!state.agentEnabled)
   }
