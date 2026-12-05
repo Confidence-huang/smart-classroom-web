@@ -1155,13 +1155,19 @@ for (const btn of document.querySelectorAll('[data-trend-metric]')) {
 // 首次访问启动页：点击“开启节能”后平滑进入控制页面
 const gateEl = document.getElementById('gate')
 const gateBtn = document.getElementById('gate-btn')
-if (gateEl && gateBtn) {
+let isGated = Boolean(gateEl && gateBtn)
+let onGateLeave = null
+if (isGated) {
+  document.body.classList.add('is-gated')
   document.body.style.overflow = 'hidden'
   gateBtn.focus()
   gateBtn.addEventListener('click', () => {
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    isGated = false
+    document.body.classList.remove('is-gated')
     gateEl.classList.add('is-leaving')
     document.body.style.overflow = ''
+    onGateLeave?.()
     if (reduced) {
       gateEl.hidden = true
       return
@@ -1180,6 +1186,7 @@ if (gateEl && gateBtn) {
 // 滚动驱动景深进度 + 单向入场 + Bento 光斑微交互
 const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 const revealBlocks = document.querySelectorAll('.reveal-block')
+let currentScrollP = 0
 if (reduceMotion || typeof IntersectionObserver === 'undefined') {
   for (const el of revealBlocks) el.classList.add('is-visible')
 } else {
@@ -1200,8 +1207,8 @@ if (reduceMotion || typeof IntersectionObserver === 'undefined') {
   const updateScrollProgress = () => {
     scrollTick = false
     const maxScroll = Math.max(360, window.innerHeight * 0.65)
-    const p = Math.min(1, Math.max(0, window.scrollY / maxScroll))
-    document.documentElement.style.setProperty('--scroll-p', p.toFixed(4))
+    currentScrollP = Math.min(1, Math.max(0, window.scrollY / maxScroll))
+    document.documentElement.style.setProperty('--scroll-p', currentScrollP.toFixed(4))
   }
   window.addEventListener('scroll', () => {
     if (!scrollTick) {
@@ -1220,24 +1227,25 @@ for (const card of document.querySelectorAll('.reading')) {
   })
 }
 
-// 3D 投影空间波场 Canvas（替代普通 CSS 虚线框，随滚动/鼠标轻微呼吸）
+// 3D 投影空间波场 Canvas（仅在启动页关闭、页面可见且画布在视口内时绘制，避免无效重绘）
 const heroCanvas = document.getElementById('hero-canvas')
 if (heroCanvas) {
   const ctx = heroCanvas.getContext('2d')
   let phase = 0
   let pointerTilt = 0
+  let canvasInView = true
+  let rafId = 0
   heroCanvas.addEventListener('pointermove', e => {
     const r = heroCanvas.getBoundingClientRect()
     pointerTilt = ((e.clientX - r.left) / r.width - 0.5) * 0.45
   })
-  const drawField = () => {
+  const renderFrame = () => {
     if (!ctx) return
     const w = heroCanvas.width
     const h = heroCanvas.height
     ctx.clearRect(0, 0, w, h)
     const rows = 14
     const cols = 22
-    const scrollP = Number(getComputedStyle(document.documentElement).getPropertyValue('--scroll-p')) || 0
     for (let r = 0; r < rows; r++) {
       const z = r / (rows - 1)
       const yBase = 68 + z * 195
@@ -1246,7 +1254,7 @@ if (heroCanvas) {
       for (let c = 0; c < cols; c++) {
         const u = c / (cols - 1)
         const x = 24 + u * (w - 48)
-        const wave = Math.sin(u * 5.2 + phase + r * 0.42 + scrollP * 3) * (10 + (1 - z) * 14)
+        const wave = Math.sin(u * 5.2 + phase + r * 0.42 + currentScrollP * 3) * (10 + (1 - z) * 14)
         const tilt = (u - 0.5) * pointerTilt * 28
         const y = yBase + wave + tilt
         if (c === 0) ctx.moveTo(x, y)
@@ -1256,10 +1264,33 @@ if (heroCanvas) {
       ctx.lineWidth = r % 3 === 0 ? 1.8 : 1.1
       ctx.stroke()
     }
-    if (!reduceMotion) {
+  }
+  const canAnimate = () => !reduceMotion && !isGated && !document.hidden && canvasInView
+  const drawField = () => {
+    rafId = 0
+    renderFrame()
+    if (canAnimate()) {
       phase += 0.018
-      requestAnimationFrame(drawField)
+      rafId = requestAnimationFrame(drawField)
     }
   }
-  drawField()
+  const syncCanvasLoop = () => {
+    if (canAnimate() && !rafId) {
+      rafId = requestAnimationFrame(drawField)
+    } else if (!canAnimate() && rafId) {
+      cancelAnimationFrame(rafId)
+      rafId = 0
+    }
+  }
+  if (typeof IntersectionObserver !== 'undefined') {
+    const canvasIo = new IntersectionObserver(entries => {
+      canvasInView = Boolean(entries[0]?.isIntersecting)
+      syncCanvasLoop()
+    }, { threshold: 0.01 })
+    canvasIo.observe(heroCanvas)
+  }
+  document.addEventListener('visibilitychange', syncCanvasLoop)
+  onGateLeave = syncCanvasLoop
+  renderFrame()
+  syncCanvasLoop()
 }
