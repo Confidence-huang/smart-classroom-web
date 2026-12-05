@@ -1,4 +1,8 @@
 /* 验证网页 LLM Agent 的 SQLite Tool-Calling、防编造边界、CORS、限流与降级回退。 */
+for (const key of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy', 'NODE_USE_ENV_PROXY']) {
+  delete process.env[key]
+}
+process.env.NO_PROXY = [process.env.NO_PROXY, '127.0.0.1', 'localhost'].filter(Boolean).join(',')
 import { test } from 'node:test'
 import { strict as assert } from 'node:assert'
 import { createServer } from 'node:http'
@@ -324,6 +328,163 @@ test('HTTP 路由强制校验 Origin、方法、Body 上限与按 CF-Connecting-
     assert.equal(budgetJson.error, 'DAILY_BUDGET_EXCEEDED')
   } finally {
     await api.close()
+    await mockLlm.close()
+    db.close()
+  }
+})
+
+test('上游瞬态 502 自动重试一次成功，持续失败时不消耗用户与全站限流额度', async () => {
+  const nowMs = Date.parse('2026-11-18T13:30:00.000Z')
+  const db = createSeededDb(nowMs)
+  let mode = 'flaky'
+  let calls = 0
+
+  const mockLlm = await startServer((req, res) => {
+    req.resume()
+    req.on('end', () => {
+      calls += 1
+      if (mode === 'down' || (mode === 'flaky' && calls === 1)) {
+        res.writeHead(502, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: { message: 'bad gateway' } }))
+        return
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({
+        choices: [{ message: { role: 'assistant', content: '重试后成功返回。' } }],
+        usage: { prompt_tokens: 15, completion_tokens: 8 },
+      }))
+    })
+  })
+
+  try {
+    const agent = createAgentHandler({
+      db,
+      getBrokerState: () => ({ connected: true, topic: 'classroom/room01/telemetry' }),
+      env: {
+        LLM_PROVIDER: 'deepseek',
+        LLM_BASE_URL: `${mockLlm.baseUrl}/v1`,
+        LLM_MODEL: 'deepseek-chat',
+        LLM_API_KEY: 'secret',
+        AGENT_RATE_LIMIT_PER_MIN: '1',
+        AGENT_DAILY_BUDGET_CALLS: '1',
+      },
+      nowFn: () => nowMs,
+    })
+
+    mode = 'down'
+    const failRes = await agent.ask({ question: '温度？', clientIp: '203.0.113.50' })
+    assert.equal(failRes.status, 502)
+    assert.equal(calls, 2)
+
+    // 失败调用不应消耗单分钟/每日唯一额度，恢复后同 IP 应可立即重试成功
+    mode = 'flaky'
+    calls = 0
+    const okRes = await agent.ask({ question: '温度？', clientIp: '203.0.113.50' })
+    assert.equal(okRes.status, 200)
+    assert.equal(calls, 2)
+    assert.equal(okRes.body.answer, '重试后成功返回。')
+
+    // 成功后再调用应触发每分钟 1 次的限流
+    const limited = await agent.ask({ question: '湿度？', clientIp: '203.0.113.50' })
+    assert.equal(limited.status, 429)
+  } finally {
+    await mockLlm.close()
+    db.close()
+  }
+})
+
+test('达到最大工具轮次时保留 tools 与 tool_choice=none，若仍无文本则优雅降级', async () => {
+  const nowMs = Date.parse('2026-11-18T13:30:00.000Z')
+  const db = createSeededDb(nowMs)
+  const seen = []
+
+  const mockLlm = await startServer((req, res) => {
+    const chunks = []
+    req.on('data', c => chunks.push(c))
+    req.on('end', () => {
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+      seen.push(body)
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      if (seen.length <= 3) {
+        res.end(JSON.stringify({
+          choices: [{
+            message: {
+              role: 'assistant',
+              content: null,
+              tool_calls: [{ id: `call_${seen.length}`, type: 'function', function: { name: 'get_latest_telemetry', arguments: '{}' } }],
+            },
+          }],
+        }))
+        return
+      }
+      if (seen.length === 4) {
+        assert.ok(Array.isArray(body.tools) && body.tools.length === 4)
+        assert.equal(body.tool_choice, 'none')
+        res.end(JSON.stringify({ choices: [{ finish_reason: 'tool_calls', message: { role: 'assistant', content: '' } }] }))
+        return
+      }
+      assert.equal(body.tools, undefined)
+      res.end(JSON.stringify({
+        choices: [{ message: { role: 'assistant', content: '最终汇总：样本 #848323113 温度 27.4 °C。' } }],
+      }))
+    })
+  })
+
+  try {
+    const agent = createAgentHandler({
+      db,
+      getBrokerState: () => ({ connected: true, topic: 'classroom/room01/telemetry' }),
+      env: {
+        LLM_PROVIDER: 'deepseek',
+        LLM_BASE_URL: `${mockLlm.baseUrl}/v1`,
+        LLM_MODEL: 'deepseek-chat',
+        LLM_API_KEY: 'secret',
+      },
+      nowFn: () => nowMs,
+    })
+
+    const res = await agent.ask({ question: '体检', clientIp: '203.0.113.88' })
+    assert.equal(res.status, 200)
+    assert.equal(res.body.mode, 'context_fallback')
+    assert.match(res.body.answer, /848323113/)
+  } finally {
+    await mockLlm.close()
+    db.close()
+  }
+})
+
+test('客户端中止请求时立即取消上游调用并释放并发槽位', async () => {
+  const nowMs = Date.parse('2026-11-18T13:30:00.000Z')
+  const db = createSeededDb(nowMs)
+  let abortSeen = false
+
+  const mockLlm = await startServer((req, res) => {
+    req.on('close', () => {
+      if (!res.writableEnded) abortSeen = true
+    })
+  })
+
+  try {
+    const agent = createAgentHandler({
+      db,
+      getBrokerState: () => ({ connected: true, topic: 'classroom/room01/telemetry' }),
+      env: {
+        LLM_PROVIDER: 'deepseek',
+        LLM_BASE_URL: `${mockLlm.baseUrl}/v1`,
+        LLM_MODEL: 'deepseek-chat',
+        LLM_API_KEY: 'secret',
+      },
+      nowFn: () => nowMs,
+    })
+
+    const controller = new AbortController()
+    setTimeout(() => controller.abort(), 50)
+    const abortedRes = await agent.ask({ question: '温度？', clientIp: '203.0.113.99', signal: controller.signal })
+    assert.equal(abortedRes.status, 499)
+    assert.equal(abortedRes.body.error, 'CLIENT_ABORTED')
+    await new Promise(r => setTimeout(r, 40))
+    assert.equal(abortSeen, true)
+  } finally {
     await mockLlm.close()
     db.close()
   }

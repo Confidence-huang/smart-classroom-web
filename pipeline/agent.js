@@ -10,6 +10,8 @@ const MAX_BODY_BYTES = 4096
 const MAX_QUESTION_CHARS = 300
 const MAX_TOOL_ROUNDS = 3
 const STALE_THRESHOLD_SECONDS = 30
+const OVERALL_TIMEOUT_CAP_MS = 75_000
+const RETRY_DELAY_MS = 250
 
 export const AGENT_PRESETS = Object.freeze({
   diagnose: {
@@ -215,15 +217,28 @@ export function createRateLimiter({ perMin = 6, perHour = 30, dailyCap = 200, ma
     ipInFlight.set(ip, (ipInFlight.get(ip) || 0) + 1)
 
     let released = false
+    let rolledBack = false
     return {
       ok: true,
-      release() {
+      release({ refund = false } = {}) {
         if (released) return
         released = true
         globalInFlight = Math.max(0, globalInFlight - 1)
         const next = (ipInFlight.get(ip) || 1) - 1
         if (next <= 0) ipInFlight.delete(ip)
         else ipInFlight.set(ip, next)
+        if (refund && !rolledBack) {
+          rolledBack = true
+          if (currentUtcDay(nowFn()) === day) {
+            dailyCount = Math.max(0, dailyCount - 1)
+          }
+          const list = ipTimestamps.get(ip)
+          if (list && list.length > 0) {
+            const idx = list.lastIndexOf(nowMs)
+            if (idx !== -1) list.splice(idx, 1)
+            if (list.length === 0) ipTimestamps.delete(ip)
+          }
+        }
       },
     }
   }
@@ -440,6 +455,28 @@ function looksLikeToolsUnsupported(status, rawText) {
   return /tool|function_call|functions?.*not support/i.test(rawText || '')
 }
 
+function isTransientUpstreamStatus(status) {
+  return status === 502 || status === 503 || status === 504
+}
+
+function sleepWithSignal(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason || new DOMException('Aborted', 'AbortError'))
+      return
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    function onAbort() {
+      clearTimeout(timer)
+      reject(signal.reason || new DOMException('Aborted', 'AbortError'))
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
 function safeJsonParse(raw) {
   try {
     const parsed = JSON.parse(raw || '{}')
@@ -460,7 +497,7 @@ export function createAgentHandler({ db, getBrokerState, env = process.env, fetc
     nowFn,
   })
 
-  async function callChatCompletions(messages, { withTools }) {
+  async function callChatCompletionsOnce(messages, { withTools, toolChoice = 'auto', signal, deadlineMs }) {
     const endpoint = `${config.baseUrl}/chat/completions`
     const payload = {
       model: config.model,
@@ -470,8 +507,19 @@ export function createAgentHandler({ db, getBrokerState, env = process.env, fetc
     }
     if (withTools) {
       payload.tools = TOOL_DEFINITIONS
-      payload.tool_choice = 'auto'
+      payload.tool_choice = toolChoice
     }
+    const remainingMs = deadlineMs - nowFn()
+    if (remainingMs <= 0) {
+      const err = new Error('上游模型响应超时，请稍后重试。')
+      err.status = 504
+      err.code = 'LLM_TIMEOUT'
+      throw err
+    }
+    const perCallMs = Math.min(config.timeoutMs, remainingMs)
+    const timeoutSignal = AbortSignal.timeout(perCallMs)
+    const fetchSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal
+
     let response
     try {
       response = await fetchImpl(endpoint, {
@@ -481,40 +529,66 @@ export function createAgentHandler({ db, getBrokerState, env = process.env, fetc
           Authorization: `Bearer ${config.apiKey}`,
         },
         body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(config.timeoutMs),
+        signal: fetchSignal,
       })
     } catch (error) {
+      if (signal?.aborted) {
+        const err = new Error('请求已取消。')
+        err.status = 499
+        err.code = 'CLIENT_ABORTED'
+        throw err
+      }
       if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
+        console.error(`[agent] upstream timeout after ${perCallMs}ms (model=${config.model})`)
         const err = new Error('上游模型响应超时，请稍后重试。')
         err.status = 504
         err.code = 'LLM_TIMEOUT'
         throw err
       }
+      const causeCode = error?.cause?.code || error?.code || ''
+      console.error(`[agent] upstream network error (${config.provider}/${config.model}): ${causeCode} ${error?.message || ''}`.trim())
       const err = new Error('无法连接上游大模型接口，请稍后重试。')
       err.status = 502
       err.code = 'LLM_NETWORK_ERROR'
+      err.retryable = true
       throw err
     }
 
     const text = await response.text()
     if (!response.ok) {
+      console.error(`[agent] upstream HTTP ${response.status} (${config.provider}/${config.model}): ${text.slice(0, 200)}`)
       const err = new Error(`上游模型接口返回 HTTP ${response.status}`)
       err.status = response.status === 429 ? 429 : 502
       err.code = response.status === 429 ? 'LLM_UPSTREAM_RATE_LIMIT' : 'LLM_UPSTREAM_ERROR'
       err.upstreamStatus = response.status
       err.upstreamBody = text.slice(0, 300)
+      err.retryable = isTransientUpstreamStatus(response.status)
       throw err
     }
     let json
     try {
       json = JSON.parse(text)
     } catch {
+      console.error(`[agent] upstream invalid JSON (${config.provider}/${config.model}): ${text.slice(0, 200)}`)
       const err = new Error('上游模型返回了无法解析的响应格式。')
       err.status = 502
       err.code = 'LLM_INVALID_JSON'
       throw err
     }
     return json
+  }
+
+  async function callChatCompletions(messages, options) {
+    try {
+      return await callChatCompletionsOnce(messages, options)
+    } catch (error) {
+      const remainingMs = options.deadlineMs - nowFn()
+      if (!error.retryable || options.signal?.aborted || remainingMs <= 3_500) {
+        throw error
+      }
+      await sleepWithSignal(RETRY_DELAY_MS, options.signal)
+      return await callChatCompletionsOnce(messages, options)
+    }
   }
 
   function getStatus() {
@@ -532,7 +606,7 @@ export function createAgentHandler({ db, getBrokerState, env = process.env, fetc
     }
   }
 
-  async function ask({ question = '', preset = '', clientIp = 'unknown' } = {}) {
+  async function ask({ question = '', preset = '', clientIp = 'unknown', signal = null } = {}) {
     if (!config.enabled) {
       return {
         status: 503,
@@ -565,11 +639,41 @@ export function createAgentHandler({ db, getBrokerState, env = process.env, fetc
     }
 
     const startedAt = nowFn()
+    const overallBudgetMs = Math.min(OVERALL_TIMEOUT_CAP_MS, Math.max(config.timeoutMs, config.timeoutMs * 2))
+    const deadlineMs = startedAt + overallBudgetMs
     const tracker = { seqs: new Set() }
     const toolsUsed = []
+    const collectedResults = []
     let promptTokens = 0
     let completionTokens = 0
     let mode = 'tool_calling'
+    let succeeded = false
+
+    const addUsage = res => {
+      promptTokens += Number(res?.usage?.prompt_tokens || 0)
+      completionTokens += Number(res?.usage?.completion_tokens || 0)
+    }
+
+    async function runContextFallback(preloadedRows) {
+      mode = 'context_fallback'
+      const contextData = preloadedRows || [
+        ['get_latest_telemetry', {}],
+        ['get_telemetry_stats', { window_minutes: 60 }],
+        ['get_device_health', { sample_limit: 20 }],
+      ].map(([toolName, toolArgs]) => {
+        const out = tools.execute(toolName, toolArgs, tracker)
+        toolsUsed.push({ name: toolName, args: toolArgs, summary: out.summary })
+        return { tool: toolName, result: out.result }
+      })
+      const fallbackMessages = [
+        { role: 'system', content: SYSTEM_PROMPT },
+        {
+          role: 'user',
+          content: `以下是服务端刚刚从 SQLite 实查的最新事实数据（JSON）：\n${JSON.stringify(contextData)}\n\n请严格依据上述数据回答用户问题：${cleanQuestion}`,
+        },
+      ]
+      return callChatCompletions(fallbackMessages, { withTools: false, signal, deadlineMs })
+    }
 
     try {
       const messages = [
@@ -579,36 +683,15 @@ export function createAgentHandler({ db, getBrokerState, env = process.env, fetc
 
       let completion
       try {
-        completion = await callChatCompletions(messages, { withTools: true })
+        completion = await callChatCompletions(messages, { withTools: true, toolChoice: 'auto', signal, deadlineMs })
       } catch (error) {
         if (looksLikeToolsUnsupported(error.upstreamStatus, error.upstreamBody)) {
-          mode = 'context_fallback'
-          const preloaded = [
-            ['get_latest_telemetry', {}],
-            ['get_telemetry_stats', { window_minutes: 60 }],
-            ['get_device_health', { sample_limit: 20 }],
-          ].map(([toolName, toolArgs]) => {
-            const out = tools.execute(toolName, toolArgs, tracker)
-            toolsUsed.push({ name: toolName, args: toolArgs, summary: out.summary })
-            return { tool: toolName, result: out.result }
-          })
-          const fallbackMessages = [
-            { role: 'system', content: SYSTEM_PROMPT },
-            {
-              role: 'user',
-              content: `以下是服务端刚刚从 SQLite 实查的最新事实数据（JSON）：\n${JSON.stringify(preloaded)}\n\n请严格依据上述数据回答用户问题：${cleanQuestion}`,
-            },
-          ]
-          completion = await callChatCompletions(fallbackMessages, { withTools: false })
+          completion = await runContextFallback()
         } else {
           throw error
         }
       }
 
-      const addUsage = res => {
-        promptTokens += Number(res?.usage?.prompt_tokens || 0)
-        completionTokens += Number(res?.usage?.completion_tokens || 0)
-      }
       addUsage(completion)
 
       let rounds = 0
@@ -628,6 +711,7 @@ export function createAgentHandler({ db, getBrokerState, env = process.env, fetc
           const toolArgs = safeJsonParse(call?.function?.arguments)
           const { result, summary } = tools.execute(toolName, toolArgs, tracker)
           toolsUsed.push({ name: toolName, args: toolArgs, summary })
+          collectedResults.push({ tool: toolName, result })
           messages.push({
             role: 'tool',
             tool_call_id: call.id,
@@ -640,19 +724,43 @@ export function createAgentHandler({ db, getBrokerState, env = process.env, fetc
         if (!allowMoreTools) {
           messages.push({ role: 'user', content: '请直接基于以上工具查询结果给出最终中文答复，不要再调用工具。' })
         }
-        completion = await callChatCompletions(messages, { withTools: allowMoreTools })
-        addUsage(completion)
+        try {
+          // Keep tools declared while tool history is present; constrain with tool_choice='none' on the final turn.
+          completion = await callChatCompletions(messages, {
+            withTools: true,
+            toolChoice: allowMoreTools ? 'auto' : 'none',
+            signal,
+            deadlineMs,
+          })
+          addUsage(completion)
+        } catch (error) {
+          if (!allowMoreTools && (error.upstreamStatus === 400 || error.upstreamStatus === 422)) {
+            completion = await runContextFallback(collectedResults)
+            addUsage(completion)
+            break
+          }
+          throw error
+        }
         if (!allowMoreTools) break
       }
 
-      const answer = String(completion?.choices?.[0]?.message?.content || '').trim()
+      let answer = String(completion?.choices?.[0]?.message?.content || '').trim()
+      if (!answer && collectedResults.length > 0 && mode === 'tool_calling') {
+        console.warn(`[agent] empty reply after tool_calling (finish_reason=${completion?.choices?.[0]?.finish_reason || 'unknown'}), retrying with context_fallback`)
+        const fallbackCompletion = await runContextFallback(collectedResults)
+        addUsage(fallbackCompletion)
+        answer = String(fallbackCompletion?.choices?.[0]?.message?.content || '').trim()
+      }
       if (!answer) {
+        const finishReason = completion?.choices?.[0]?.finish_reason || 'unknown'
+        console.error(`[agent] empty reply (${config.provider}/${config.model}) finish_reason=${finishReason}`)
         return {
           status: 502,
           body: { error: 'EMPTY_LLM_REPLY', message: '模型未返回有效文本内容，请稍后重试。' },
         }
       }
 
+      succeeded = true
       return {
         status: 200,
         body: {
@@ -679,7 +787,7 @@ export function createAgentHandler({ db, getBrokerState, env = process.env, fetc
         },
       }
     } finally {
-      slot.release()
+      slot.release({ refund: !succeeded })
     }
   }
 
@@ -794,11 +902,22 @@ export async function handleAgentRoute(request, response, { path, agent, allowed
       return true
     }
 
+    const controller = new AbortController()
+    const abortRequest = () => {
+      if (!response.writableFinished) controller.abort()
+    }
+    request.on('aborted', abortRequest)
+    response.on('close', abortRequest)
+
     const result = await agent.ask({
       question: body.question,
       preset: body.preset,
       clientIp: extractClientIp(request, trustCloudflare),
+      signal: controller.signal,
     })
+    request.off('aborted', abortRequest)
+    response.off('close', abortRequest)
+    if (controller.signal.aborted || response.writableEnded) return true
     writeJson(response, result.status, { ...cors, ...(result.headers || {}) }, result.body)
     return true
   }
